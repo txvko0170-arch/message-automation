@@ -3,24 +3,30 @@
 
 from pathlib import Path
 
-from PyInstaller.utils.hooks import collect_data_files, collect_submodules
+from PyInstaller.utils.hooks import collect_data_files
 
 APP_NAME = "OmniReach"
 FONTS = Path("omnireach/assets/fonts")
 
 datas = [(str(path), "omnireach/assets/fonts") for path in FONTS.glob("*.ttf")]
 
-# The personal-account channel uses Playwright.  Its Node.js driver must ship
-# with the app; the Chromium browser itself is downloaded on first use.
-playwright_datas = collect_data_files("playwright")
-playwright_hidden = collect_submodules("playwright")
+# Qt WebEngine ships its own Chromium runtime (resources, locales, ICU).
+# PyInstaller's PySide6 hooks collect it; these imports only make sure the
+# modules are part of the analysis even though they are imported lazily.
+hiddenimports = [
+    "PySide6.QtWebEngineWidgets",
+    "PySide6.QtWebEngineCore",
+    "PySide6.QtWebChannel",
+    "PySide6.QtNetwork",
+    "PySide6.QtPrintSupport",
+]
 
 a = Analysis(
     ["main.py"],
     pathex=[],
     binaries=[],
-    datas=datas + playwright_datas,
-    hiddenimports=["openpyxl", *playwright_hidden],
+    datas=datas + collect_data_files("PySide6"),
+    hiddenimports=hiddenimports,
     hookspath=[],
     runtime_hooks=[],
     excludes=[],

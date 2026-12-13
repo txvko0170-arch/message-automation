@@ -35,7 +35,7 @@ jobs:
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install "PySide6-Essentials>=6.6" requests openpyxl cryptography playwright pytest pyinstaller
+          pip install "PySide6>=6.10" "PySide6-WebEngine>=6.10" pytest pyinstaller
 
       - name: Run tests
         run: python -m pytest tests -q
@@ -138,15 +138,15 @@ jobs:
             if ($LASTEXITCODE -ne 0) { exit 1 }
           } else {
             $notes = @"
-          نسخه ویندوز (x64) برنامه OmniReach، فاز ۱ با کانال روبیکا.
+          نسخه ویندوز (x64) برنامه OmniReach، کانال روبیکا.
 
           * فایل zip پیوست را دانلود کنید.
           * آن را از حالت فشرده خارج کنید.
           * فایل OmniReach.exe را اجرا کنید.
 
-          دو روش ارسال: حساب شخصی با ورود در مرورگر (شماره + کد پیامک) و بات رسمی با توکن.
-          در هر دو روش ارسال فقط به مخاطبان رضایت‌داده و با فاصله زمانی انجام می‌شود.
-          برای روش حساب شخصی، بار اول دکمه «نصب پیش‌نیاز مرورگر» را بزنید.
+          مرورگر روبیکا داخل پنجره برنامه باز می‌شود؛ با شماره و کد پیامک در همان صفحه وارد شوید.
+          ابزارهای اتوماسیون: لیست شماره‌ها (ثبت در مخاطبین روبیکا)، دسته‌بندی مخاطبین،
+          و ارسال گروهی با فاصله زمانی و دکمه توقف.
           "@
             gh release create $tag $zip --target "${{ github.sha }}" --title "OmniReach $v" --notes $notes
             if ($LASTEXITCODE -ne 0) { exit 1 }

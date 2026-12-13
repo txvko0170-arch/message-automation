@@ -212,4 +212,41 @@ def stylesheet() -> str:
     }}
     QMenu {{ background: {c['surface_alt']}; border: 1px solid {c['border']}; }}
     QMenu::item:selected {{ background: {c['accent_soft']}; }}
+
+    /* ---------- channel top bar ---------- */
+    #topbar {{
+        background: #131a29;
+        border-bottom: 1px solid {c['border']};
+    }}
+    #channelName {{ font-size: 18px; font-weight: 700; }}
+    #browserBar {{
+        background: {c['surface']};
+        border-bottom: 1px solid {c['border']};
+    }}
+
+    /* ---------- tabs ---------- */
+    QTabWidget::pane {{
+        border: 1px solid {c['border']};
+        border-radius: 12px;
+        background: {c['surface']};
+        top: -1px;
+    }}
+    QTabBar::tab {{
+        background: transparent;
+        color: {c['muted']};
+        padding: 9px 18px;
+        margin-left: 4px;
+        border: 1px solid transparent;
+        border-top-left-radius: 9px;
+        border-top-right-radius: 9px;
+        font-weight: 500;
+    }}
+    QTabBar::tab:hover {{ color: {c['text']}; background: {c['surface_alt']}; }}
+    QTabBar::tab:selected {{
+        color: {c['text']};
+        background: {c['surface']};
+        border: 1px solid {c['border']};
+        border-bottom-color: {c['surface']};
+        font-weight: 600;
+    }}
     """

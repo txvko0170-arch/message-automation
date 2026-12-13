@@ -1,4 +1,4 @@
-"""Main window: sidebar navigation and the six pages."""
+"""Main window: a channel sidebar and the Rubika workspace."""
 
 from __future__ import annotations
 
@@ -16,34 +16,25 @@ from PySide6.QtWidgets import (
 
 from .. import APP_NAME, __version__
 from .context import AppContext
-from .pages.account_page import AccountPage
-from .pages.campaign_page import CampaignPage
-from .pages.connection_page import ConnectionPage
-from .pages.contacts_page import ContactsPage
-from .pages.dashboard import DashboardPage
-from .pages.logs_page import LogsPage
-from .pages.messaging_page import MessagingPage
-from .widgets import Badge
+from .dialogs import confirm
+from .pages.rubika_page import RubikaPage
 
-NAV_ITEMS = [
-    ("dashboard", "داشبورد", "▦"),
-    ("connection", "اتصال بات", "⇄"),
-    ("account", "حساب شخصی", "◍"),
-    ("contacts", "مخاطبان", "☰"),
-    ("messaging", "پیام‌ها", "✎"),
-    ("campaign", "کمپین", "▶"),
-    ("logs", "گزارش‌ها", "≡"),
+# key, label, icon, available
+CHANNELS = [
+    ("rubika", "روبیکا", "◉", True),
+    ("telegram", "تلگرام", "✈", False),
+    ("whatsapp", "واتساپ", "✆", False),
 ]
 
 
 class MainWindow(QMainWindow):
-    """Holds the pages and shares the app context."""
+    """Holds the channel sidebar and the pages."""
 
     def __init__(self, ctx: AppContext):
         super().__init__()
         self.ctx = ctx
-        self.setWindowTitle(f"{APP_NAME} — فاز ۱: روبیکا")
-        self.resize(1280, 820)
+        self.setWindowTitle(f"{APP_NAME} — روبیکا")
+        self.resize(1320, 860)
         self.setMinimumSize(1080, 700)
 
         root = QWidget()
@@ -57,72 +48,60 @@ class MainWindow(QMainWindow):
         self.stack = QStackedWidget()
         layout.addWidget(self.stack, 1)
 
-        self.pages: dict[str, QWidget] = {
-            "dashboard": DashboardPage(ctx, self.navigate),
-            "connection": ConnectionPage(ctx),
-            "account": AccountPage(ctx),
-            "contacts": ContactsPage(ctx),
-            "messaging": MessagingPage(ctx, self._use_text_in_campaign),
-            "campaign": CampaignPage(ctx),
-            "logs": LogsPage(ctx),
-        }
-        for key, _label, _icon in NAV_ITEMS:
-            self.stack.addWidget(self.pages[key])
+        self.rubika_page = RubikaPage(ctx)
+        self.stack.addWidget(self.rubika_page)
+        self.stack.setCurrentWidget(self.rubika_page)
 
-        ctx.connection_changed.connect(self._on_connection_changed)
-        ctx.account_changed.connect(self._on_connection_changed)
-        ctx.contacts_changed.connect(self._refresh_current)
-        ctx.campaign_finished.connect(lambda _run: self._refresh_current())
-
-        self.navigate("dashboard")
-
-    # ------------------------------------------------------------------ build
+    # ---------------------------------------------------------------- sidebar
     def _build_sidebar(self) -> QWidget:
         sidebar = QWidget()
         sidebar.setObjectName("sidebar")
-        sidebar.setFixedWidth(236)
+        sidebar.setFixedWidth(210)
         layout = QVBoxLayout(sidebar)
-        layout.setContentsMargins(16, 22, 16, 18)
+        layout.setContentsMargins(14, 20, 14, 16)
         layout.setSpacing(6)
 
         name = QLabel(APP_NAME)
         name.setObjectName("appName")
-        phase = QLabel("فاز ۱ · روبیکا")
-        phase.setObjectName("appPhase")
+        subtitle = QLabel("مرکز پیام‌رسان‌ها")
+        subtitle.setObjectName("appPhase")
         layout.addWidget(name)
-        layout.addWidget(phase)
+        layout.addWidget(subtitle)
         layout.addSpacing(18)
 
-        self._nav_group = QButtonGroup(self)
-        self._nav_group.setExclusive(True)
-        self._nav_buttons: dict[str, QPushButton] = {}
-        for index, (key, label, icon) in enumerate(NAV_ITEMS):
+        channels_caption = QLabel("کانال‌ها")
+        channels_caption.setObjectName("appPhase")
+        layout.addWidget(channels_caption)
+        layout.addSpacing(4)
+
+        self._channel_group = QButtonGroup(self)
+        self._channel_group.setExclusive(True)
+        for index, (key, label, icon, available) in enumerate(CHANNELS):
             button = QPushButton(f"{icon}   {label}")
             button.setProperty("nav", True)
             button.setCheckable(True)
             button.setCursor(Qt.PointingHandCursor)
-            button.clicked.connect(lambda _=False, k=key: self.navigate(k))
-            self._nav_group.addButton(button, index)
-            self._nav_buttons[key] = button
+            if available:
+                button.setChecked(key == "rubika")
+                button.clicked.connect(lambda _=False, k=key: self.open_channel(k))
+            else:
+                button.setEnabled(False)
+                button.setToolTip("این کانال در نسخه‌های بعدی اضافه می‌شود.")
+            self._channel_group.addButton(button, index)
             layout.addWidget(button)
 
         layout.addStretch(1)
 
-        status_title = QLabel("وضعیت روبیکا")
-        status_title.setObjectName("appPhase")
-        layout.addWidget(status_title)
-        chip_row = QHBoxLayout()
-        self.status_badge = Badge("قطع", "danger")
-        self.status_text = QLabel("اتصال برقرار نیست")
-        self.status_text.setObjectName("muted")
-        self.status_text.setWordWrap(True)
-        chip_row.addWidget(self.status_badge)
-        chip_row.addWidget(self.status_text, 1)
-        layout.addLayout(chip_row)
+        hint = QLabel(
+            "مرورگر روبیکا داخل همین پنجره باز می‌شود. ورود را خودتان در صفحه انجام می‌دهید."
+        )
+        hint.setObjectName("appPhase")
+        hint.setWordWrap(True)
+        layout.addWidget(hint)
 
-        version_label = QLabel(f"نسخه {__version__}")
-        version_label.setObjectName("appPhase")
-        layout.addWidget(version_label)
+        version = QLabel(f"نسخه {__version__}")
+        version.setObjectName("appPhase")
+        layout.addWidget(version)
 
         data_hint = QLabel(f"داده‌ها: {self.ctx.data_dir}")
         data_hint.setObjectName("appPhase")
@@ -131,62 +110,22 @@ class MainWindow(QMainWindow):
         layout.addWidget(data_hint)
         return sidebar
 
-    # -------------------------------------------------------------- navigation
-    def navigate(self, key: str) -> None:
-        if key not in self.pages:
-            return
-        self._nav_buttons[key].setChecked(True)
-        self.stack.setCurrentWidget(self.pages[key])
-        self._refresh_current()
+    # ------------------------------------------------------------- navigation
+    def open_channel(self, key: str) -> None:
+        if key == "rubika":
+            self.stack.setCurrentWidget(self.rubika_page)
+            self.rubika_page.refresh()
 
-    def _refresh_current(self) -> None:
-        page = self.stack.currentWidget()
-        refresh = getattr(page, "refresh", None)
-        if callable(refresh):
-            refresh()
-
-    def _use_text_in_campaign(self, text: str) -> None:
-        campaign = self.pages["campaign"]
-        campaign.set_message(text)
-        self.navigate("campaign")
-
-    # ----------------------------------------------------------------- status
-    def _on_connection_changed(self) -> None:
-        bot_connected = self.ctx.connection.is_connected
-        account_connected = self.ctx.account_mode
-        connected = bot_connected or account_connected
-        self.status_badge.setText("متصل" if connected else "قطع")
-        self.status_badge.set_tone("success" if connected else "danger")
-        if account_connected:
-            title = str((self.ctx.account.status().get("account") or {}).get("title") or "")
-            self.status_text.setText(f"حساب شخصی{(' · ' + title) if title else ''}")
-        elif bot_connected:
-            bot = self.ctx.connection.bot
-            self.status_text.setText(bot.get("bot_title") or bot.get("username") or "بات متصل است")
-        else:
-            self.status_text.setText("اتصال برقرار نیست")
-        self._refresh_current()
-
-    # ------------------------------------------------------------- lifecycle
-    def start(self) -> None:
-        """Try the saved token after the window is visible."""
-        self._on_connection_changed()
-        self.pages["connection"].auto_connect()
-
+    # -------------------------------------------------------------- lifecycle
     def closeEvent(self, event) -> None:  # noqa: N802 - Qt naming
-        campaign = self.pages["campaign"]
-        if hasattr(campaign, "is_running") and campaign.is_running():
-            from .dialogs import confirm
-
+        if self.rubika_page.automation.broadcast_tab.is_running():
             if not confirm(
                 self,
-                "کمپین در حال اجراست",
-                "ارسال در حال انجام است. با بستن برنامه، ارسال متوقف می‌شود. بسته شود؟",
+                "ارسال در حال انجام است",
+                "با بستن برنامه ارسال متوقف می‌شود. بسته شود؟",
                 ok_text="بستن",
             ):
                 event.ignore()
                 return
-        campaign.shutdown()
-        self.pages["connection"].shutdown()
-        self.pages["account"].shutdown()
+        self.rubika_page.shutdown()
         event.accept()

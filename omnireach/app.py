@@ -5,7 +5,7 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QCoreApplication, Qt
 from PySide6.QtGui import QFont, QFontDatabase
 from PySide6.QtWidgets import QApplication
 
@@ -27,6 +27,8 @@ def load_fonts() -> None:
 
 def create_app(argv: list[str] | None = None) -> tuple[QApplication, MainWindow]:
     """Build the Qt application and the main window."""
+    # Qt WebEngine needs this attribute before the application object exists.
+    QCoreApplication.setAttribute(Qt.AA_ShareOpenGLContexts)
     app = QApplication(argv if argv is not None else sys.argv)
     app.setApplicationName(APP_NAME)
     app.setApplicationVersion(__version__)
@@ -50,5 +52,4 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     app, window = create_app(free_argv)
     window.show()
-    window.start()
     return app.exec()

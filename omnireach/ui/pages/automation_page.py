@@ -1,0 +1,582 @@
+"""Automation tools: number list, categories and slow delivery."""
+
+from __future__ import annotations
+
+from PySide6.QtCore import Qt, QTimer
+from PySide6.QtWidgets import (
+    QComboBox,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QListWidget,
+    QPlainTextEdit,
+    QProgressBar,
+    QSpinBox,
+    QTabWidget,
+    QTableWidgetItem,
+    QVBoxLayout,
+    QWidget,
+)
+
+from ...core.automation import KINDS, Category, PhoneEntry
+from ..broadcast import MIN_DELAY, BroadcastRunner
+from ..context import AppContext
+from ..rubika_browser import RubikaBrowser
+from ..theme import COLORS
+from ..widgets import Card, hint_label, make_button, make_table, notice_label
+
+REGISTER_GAP_MS = 8000  # time for the page to settle between two contacts
+
+
+def _status_label(text: str = "") -> QLabel:
+    label = QLabel(text)
+    label.setWordWrap(True)
+    label.setObjectName("muted")
+    return label
+
+
+def _set_status(label: QLabel, text: str, tone: str = "muted") -> None:
+    label.setText(text)
+    color = COLORS.get(tone, COLORS["muted"])
+    label.setStyleSheet(f"color: {color};")
+
+
+class PhoneListTab(QWidget):
+    """Name + number rows, registered in the Rubika contacts one by one."""
+
+    def __init__(self, ctx: AppContext, browser: RubikaBrowser, parent: QWidget | None = None):
+        super().__init__(parent)
+        self.ctx = ctx
+        self.browser = browser
+        self._queue: list[PhoneEntry] = []
+        self._active: PhoneEntry | None = None
+        self._registering = False
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(16, 14, 16, 14)
+        layout.setSpacing(12)
+
+        layout.addWidget(
+            hint_label(
+                "شماره‌ها را با نام وارد کنید. دکمه «ثبت در روبیکا» هر شماره را در "
+                "مخاطبین همان حسابی که در مرورگر باز است اضافه می‌کند."
+            )
+        )
+
+        form = Card("افزودن به لیست")
+        row = QHBoxLayout()
+        row.setSpacing(8)
+        self.name_input = QLineEdit()
+        self.name_input.setPlaceholderText("نام مخاطب")
+        self.phone_input = QLineEdit()
+        self.phone_input.setPlaceholderText("شماره موبایل، نمونه: 09121234567")
+        add_button = make_button("افزودن", "primary")
+        add_button.clicked.connect(self._add)
+        row.addWidget(self.name_input, 1)
+        row.addWidget(self.phone_input, 1)
+        row.addWidget(add_button)
+        form.body.addLayout(row)
+        layout.addWidget(form)
+
+        self.table = make_table(["نام", "شماره", "وضعیت در روبیکا"], stretch_column=0)
+        self.table.itemSelectionChanged.connect(self._on_selection)
+        layout.addWidget(self.table, 1)
+
+        actions = QHBoxLayout()
+        actions.setSpacing(8)
+        self.register_button = make_button("ثبت در روبیکا", "primary")
+        self.register_button.clicked.connect(self._register_selected)
+        self.register_all_button = make_button("ثبت همه شماره‌های ثبت‌نشده")
+        self.register_all_button.clicked.connect(self._register_all)
+        self.stop_button = make_button("توقف ثبت", "danger")
+        self.stop_button.clicked.connect(self._stop_register)
+        self.delete_button = make_button("حذف از لیست")
+        self.delete_button.clicked.connect(self._delete_selected)
+        self.count_label = _status_label()
+        actions.addWidget(self.register_button)
+        actions.addWidget(self.register_all_button)
+        actions.addWidget(self.stop_button)
+        actions.addWidget(self.delete_button)
+        actions.addStretch(1)
+        actions.addWidget(self.count_label)
+        layout.addLayout(actions)
+
+        self.status = _status_label()
+        layout.addWidget(self.status)
+
+        self._sync_buttons()
+        self.refresh()
+
+    # ------------------------------------------------------------------ table
+    def refresh(self) -> None:
+        entries = self.ctx.store.phones()
+        self.table.blockSignals(True)
+        self.table.setRowCount(len(entries))
+        for row, entry in enumerate(entries):
+            values = [entry.name or "—", entry.phone, "ثبت شده" if entry.registered else "ثبت نشده"]
+            for column, text in enumerate(values):
+                item = QTableWidgetItem(text)
+                item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
+                if column == 0:
+                    item.setData(Qt.UserRole, entry.id)
+                self.table.setItem(row, column, item)
+        self.table.blockSignals(False)
+        pending = sum(1 for entry in entries if not entry.registered)
+        self.count_label.setText(
+            f"{len(entries)} شماره · {pending} مورد ثبت‌نشده"
+        )
+        self._sync_buttons()
+
+    def _selected_id(self) -> str | None:
+        items = self.table.selectedItems()
+        if not items:
+            return None
+        first = self.table.item(items[0].row(), 0)
+        return first.data(Qt.UserRole) if first is not None else None
+
+    def _on_selection(self) -> None:
+        self._sync_buttons()
+
+    def _sync_buttons(self) -> None:
+        has_selection = self._selected_id() is not None
+        busy = self._registering
+        self.delete_button.setEnabled(has_selection and not busy)
+        self.register_button.setEnabled(has_selection and not busy)
+        self.register_all_button.setEnabled(not busy and bool(self.ctx.store.pending_phones()))
+        self.stop_button.setEnabled(busy)
+        for widget in (self.name_input, self.phone_input):
+            widget.setEnabled(not busy)
+
+    # ------------------------------------------------------------------ edits
+    def _add(self) -> None:
+        try:
+            entry = self.ctx.store.add_phone(self.name_input.text(), self.phone_input.text())
+        except ValueError as exc:
+            _set_status(self.status, str(exc), "danger")
+            return
+        self.ctx.log.log("INFO", "شماره به لیست اضافه شد", phone=entry.phone)
+        self.name_input.clear()
+        self.phone_input.clear()
+        _set_status(self.status, f"{entry.name or entry.phone} به لیست اضافه شد.", "success")
+        self.refresh()
+
+    def _delete_selected(self) -> None:
+        entry_id = self._selected_id()
+        if entry_id and self.ctx.store.delete_phone(entry_id):
+            _set_status(self.status, "شماره از لیست حذف شد.", "muted")
+            self.refresh()
+
+    # ------------------------------------------------------------- registering
+    def _register_selected(self) -> None:
+        entry_id = self._selected_id()
+        if not entry_id:
+            return
+        entry = next((item for item in self.ctx.store.phones() if item.id == entry_id), None)
+        if entry is not None:
+            self._start_register([entry])
+
+    def _register_all(self) -> None:
+        pending = self.ctx.store.pending_phones()
+        if not pending:
+            _set_status(self.status, "همه شماره‌ها قبلاً ثبت شده‌اند.", "muted")
+            return
+        self._start_register(pending)
+
+    def _start_register(self, entries: list[PhoneEntry]) -> None:
+        if not self.browser.available:
+            _set_status(self.status, "مرورگر داخلی روبیکا در دسترس نیست.", "danger")
+            return
+        self._queue = list(entries)
+        self._registering = True
+        self._sync_buttons()
+        self._next_register()
+
+    def _next_register(self) -> None:
+        if not self._registering or not self._queue:
+            self._finish_register()
+            return
+        self._active = self._queue.pop(0)
+        _set_status(
+            self.status,
+            f"در حال ثبت {self._active.name or self._active.phone} در مخاطبین روبیکا…",
+            "info",
+        )
+        self.browser.add_contact(
+            self._active.name or self._active.phone, self._active.phone, self._on_registered
+        )
+
+    def _on_registered(self, ok: bool, detail: str) -> None:
+        entry = self._active
+        if entry is None:
+            return
+        if ok:
+            self.ctx.store.mark_registered(entry.id)
+            self.ctx.log.log("SUCCESS", "مخاطب در روبیکا ثبت شد", phone=entry.phone)
+        else:
+            self.ctx.log.log("ERROR", "ثبت مخاطب در روبیکا نشد", phone=entry.phone, error=detail)
+        _set_status(self.status, detail, "success" if ok else "danger")
+        self._active = None
+        self.refresh()
+        if ok and self._registering and self._queue:
+            QTimer.singleShot(REGISTER_GAP_MS, self._next_register)
+        else:
+            self._finish_register()
+
+    def _stop_register(self) -> None:
+        self._registering = False
+        self._queue.clear()
+        _set_status(self.status, "ثبت متوقف شد.", "muted")
+        self._sync_buttons()
+
+    def _finish_register(self) -> None:
+        self._registering = False
+        self._queue.clear()
+        self._active = None
+        self.refresh()
+        self._sync_buttons()
+
+
+class CategoriesTab(QWidget):
+    """Named groups whose members may be a number, an id or a name."""
+
+    def __init__(self, ctx: AppContext, parent: QWidget | None = None):
+        super().__init__(parent)
+        self.ctx = ctx
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(16, 14, 16, 14)
+        layout.setSpacing(12)
+
+        layout.addWidget(
+            hint_label(
+                "دسته‌بندی فقط یک گروه است؛ پیامی نمی‌فرستد. برای هر دسته می‌توانید "
+                "شماره، آیدی روبیکا یا نام مخاطب را وارد کنید."
+            )
+        )
+
+        category_card = Card("دسته‌ها")
+        row = QHBoxLayout()
+        row.setSpacing(8)
+        self.category_combo = QComboBox()
+        self.category_combo.currentIndexChanged.connect(self._on_category_changed)
+        self.new_title = QLineEdit()
+        self.new_title.setPlaceholderText("نام دسته جدید")
+        create_button = make_button("ساختن دسته", "primary")
+        create_button.clicked.connect(self._create_category)
+        delete_button = make_button("حذف دسته", "danger")
+        delete_button.clicked.connect(self._delete_category)
+        row.addWidget(QLabel("دسته فعال:"))
+        row.addWidget(self.category_combo, 1)
+        row.addWidget(delete_button)
+        category_card.body.addLayout(row)
+
+        row2 = QHBoxLayout()
+        row2.setSpacing(8)
+        row2.addWidget(self.new_title, 1)
+        row2.addWidget(create_button)
+        category_card.body.addLayout(row2)
+        layout.addWidget(category_card)
+
+        member_card = Card("افزودن عضو به دسته")
+        row3 = QHBoxLayout()
+        row3.setSpacing(8)
+        self.value_input = QLineEdit()
+        self.value_input.setPlaceholderText("شماره، آیدی یا نام")
+        self.label_input = QLineEdit()
+        self.label_input.setPlaceholderText("برچسب (اختیاری)")
+        add_button = make_button("افزودن عضو")
+        add_button.clicked.connect(self._add_member)
+        row3.addWidget(self.value_input, 1)
+        row3.addWidget(self.label_input, 1)
+        row3.addWidget(add_button)
+        member_card.body.addLayout(row3)
+        layout.addWidget(member_card)
+
+        self.table = make_table(["مقدار", "برچسب", "نوع"], stretch_column=0)
+        layout.addWidget(self.table, 1)
+
+        actions = QHBoxLayout()
+        actions.setSpacing(8)
+        remove_button = make_button("حذف عضو انتخاب‌شده")
+        remove_button.clicked.connect(self._delete_member)
+        self.count_label = _status_label()
+        actions.addWidget(remove_button)
+        actions.addStretch(1)
+        actions.addWidget(self.count_label)
+        layout.addLayout(actions)
+
+        self.status = _status_label()
+        layout.addWidget(self.status)
+
+        self.refresh()
+
+    # ------------------------------------------------------------------ state
+    def current_category(self) -> Category | None:
+        category_id = self.category_combo.currentData()
+        if not category_id:
+            return None
+        return self.ctx.store.category(str(category_id))
+
+    def refresh(self) -> None:
+        categories = self.ctx.store.categories()
+        selected = self.category_combo.currentData()
+        self.category_combo.blockSignals(True)
+        self.category_combo.clear()
+        for category in categories:
+            self.category_combo.addItem(f"{category.title} ({len(category.members)})", category.id)
+        if selected:
+            index = self.category_combo.findData(selected)
+            if index >= 0:
+                self.category_combo.setCurrentIndex(index)
+        self.category_combo.blockSignals(False)
+        self._fill_members()
+
+    def _on_category_changed(self, _index: int) -> None:
+        self._fill_members()
+
+    def _fill_members(self) -> None:
+        category = self.current_category()
+        members = category.members if category else []
+        self.table.setRowCount(len(members))
+        for row, member in enumerate(members):
+            values = [member.value, member.label or "—", KINDS.get(member.kind, member.kind)]
+            for column, text in enumerate(values):
+                item = QTableWidgetItem(text)
+                item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
+                if column == 0:
+                    item.setData(Qt.UserRole, member.id)
+                self.table.setItem(row, column, item)
+        if category:
+            self.count_label.setText(f"{len(members)} عضو در دسته «{category.title}»")
+        else:
+            self.count_label.setText("هنوز دسته‌ای نساخته‌اید")
+
+    # ------------------------------------------------------------------ edits
+    def _create_category(self) -> None:
+        try:
+            category = self.ctx.store.add_category(self.new_title.text())
+        except ValueError as exc:
+            _set_status(self.status, str(exc), "danger")
+            return
+        self.new_title.clear()
+        self.refresh()
+        self.category_combo.setCurrentIndex(self.category_combo.findData(category.id))
+        _set_status(self.status, f"دسته «{category.title}» ساخته شد.", "success")
+
+    def _delete_category(self) -> None:
+        category = self.current_category()
+        if category is None:
+            _set_status(self.status, "اول یک دسته انتخاب کنید.", "danger")
+            return
+        self.ctx.store.delete_category(category.id)
+        self.refresh()
+        _set_status(self.status, f"دسته «{category.title}» حذف شد.", "muted")
+
+    def _add_member(self) -> None:
+        category = self.current_category()
+        if category is None:
+            _set_status(self.status, "اول یک دسته بسازید یا انتخاب کنید.", "danger")
+            return
+        try:
+            member = self.ctx.store.add_member(
+                category.id, self.value_input.text(), self.label_input.text()
+            )
+        except ValueError as exc:
+            _set_status(self.status, str(exc), "danger")
+            return
+        self.value_input.clear()
+        self.label_input.clear()
+        self.refresh()
+        _set_status(self.status, f"{member.title} به دسته اضافه شد.", "success")
+
+    def _delete_member(self) -> None:
+        category = self.current_category()
+        rows = self.table.selectionModel().selectedRows() if self.table.selectionModel() else []
+        if category is None or not rows:
+            _set_status(self.status, "اول یک عضو را در جدول انتخاب کنید.", "danger")
+            return
+        item = self.table.item(rows[0].row(), 0)
+        member_id = item.data(Qt.UserRole) if item is not None else None
+        if member_id and self.ctx.store.delete_member(category.id, str(member_id)):
+            self.refresh()
+            _set_status(self.status, "عضو حذف شد.", "muted")
+
+
+class BroadcastTab(QWidget):
+    """Text, delay, one category, and a start/stop button."""
+
+    def __init__(
+        self, ctx: AppContext, browser: RubikaBrowser, parent: QWidget | None = None
+    ):
+        super().__init__(parent)
+        self.ctx = ctx
+        self.browser = browser
+        self.runner = BroadcastRunner(browser, self)
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(16, 14, 16, 14)
+        layout.setSpacing(12)
+
+        layout.addWidget(
+            notice_label(
+                "ارسال فقط برای مخاطبان دسته‌ای است که خودتان ساخته‌اید. هر پیام در "
+                "همان مرورگر باز می‌شود و با فاصله زمانی ارسال می‌شود. با دکمه توقف، "
+                "ارسال بعد از پیام جاری متوقف می‌شود."
+            )
+        )
+
+        card = Card("تنظیم ارسال")
+        self.text_edit = QPlainTextEdit()
+        self.text_edit.setPlaceholderText("متن پیام…")
+        self.text_edit.setMinimumHeight(110)
+        card.body.addWidget(self.text_edit)
+
+        row = QHBoxLayout()
+        row.setSpacing(8)
+        self.category_combo = QComboBox()
+        refresh_categories = make_button("به‌روزرسانی دسته‌ها")
+        refresh_categories.clicked.connect(self.refresh_categories)
+        self.delay_spin = QSpinBox()
+        self.delay_spin.setRange(MIN_DELAY, 3600)
+        self.delay_spin.setValue(60)
+        self.delay_spin.setSuffix(" ثانیه")
+        self.delay_spin.setFixedWidth(140)
+        row.addWidget(QLabel("دسته:"))
+        row.addWidget(self.category_combo, 1)
+        row.addWidget(refresh_categories)
+        row.addSpacing(12)
+        row.addWidget(QLabel("فاصله بین پیام‌ها:"))
+        row.addWidget(self.delay_spin)
+        card.body.addLayout(row)
+
+        actions = QHBoxLayout()
+        actions.setSpacing(8)
+        self.start_button = make_button("شروع ارسال", "primary")
+        self.start_button.clicked.connect(self._start)
+        self.stop_button = make_button("توقف", "danger")
+        self.stop_button.clicked.connect(self._stop)
+        self.stop_button.setEnabled(False)
+        self.progress = QProgressBar()
+        self.progress.setRange(0, 1)
+        self.progress.setValue(0)
+        self.progress_label = _status_label("آماده")
+        actions.addWidget(self.start_button)
+        actions.addWidget(self.stop_button)
+        actions.addWidget(self.progress, 1)
+        actions.addWidget(self.progress_label)
+        card.body.addLayout(actions)
+        layout.addWidget(card)
+
+        self.log_list = QListWidget()
+        layout.addWidget(self.log_list, 1)
+
+        self.runner.progress.connect(self._on_progress)
+        self.runner.item_done.connect(self._on_item)
+        self.runner.finished.connect(self._on_finished)
+
+        self.refresh_categories()
+
+    # ------------------------------------------------------------------ state
+    def is_running(self) -> bool:
+        return self.runner.is_running()
+
+    def shutdown(self) -> None:
+        self.runner.stop()
+
+    def refresh_categories(self) -> None:
+        selected = self.category_combo.currentData()
+        self.category_combo.clear()
+        for category in self.ctx.store.categories():
+            self.category_combo.addItem(category.title, category.id)
+        if selected:
+            index = self.category_combo.findData(selected)
+            if index >= 0:
+                self.category_combo.setCurrentIndex(index)
+
+    # ---------------------------------------------------------------- control
+    def _start(self) -> None:
+        category_id = self.category_combo.currentData()
+        if not category_id:
+            _set_status(self.progress_label, "اول یک دسته انتخاب کنید.", "danger")
+            return
+        targets = self.ctx.store.targets(str(category_id))
+        try:
+            self.runner.start(targets, self.text_edit.toPlainText(), self.delay_spin.value())
+        except ValueError as exc:
+            _set_status(self.progress_label, str(exc), "danger")
+            return
+        self.log_list.clear()
+        self.start_button.setEnabled(False)
+        self.stop_button.setEnabled(True)
+        _set_status(
+            self.progress_label,
+            f"ارسال به {len(targets)} مخاطب با فاصله {self.delay_spin.value()} ثانیه",
+            "info",
+        )
+        self.ctx.log.log("INFO", "ارسال گروهی شروع شد", targets=len(targets))
+
+    def _stop(self) -> None:
+        self.runner.stop()
+        _set_status(self.progress_label, "توقف بعد از پیام جاری…", "warning")
+
+    def _on_progress(self, done: int, total: int) -> None:
+        self.progress.setRange(0, max(1, total))
+        self.progress.setValue(done)
+
+    def _on_item(self, target: str, ok: bool, detail: str) -> None:
+        mark = "✓" if ok else "✗"
+        self.log_list.addItem(f"{mark} {target} — {detail}")
+        self.ctx.log.log("SUCCESS" if ok else "ERROR", detail or "ارسال", target=target)
+        _set_status(self.progress_label, f"{self.runner.done} از {self.runner.total}", "muted")
+
+    def _on_finished(self, completed: bool) -> None:
+        self.start_button.setEnabled(True)
+        self.stop_button.setEnabled(False)
+        if completed:
+            _set_status(self.progress_label, "ارسال کامل شد.", "success")
+        else:
+            _set_status(self.progress_label, "ارسال متوقف شد.", "warning")
+
+
+class AutomationPage(QWidget):
+    """Gear panel: the three tools, in tabs."""
+
+    def __init__(self, ctx: AppContext, browser: RubikaBrowser, parent: QWidget | None = None):
+        super().__init__(parent)
+        self.ctx = ctx
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(18, 14, 18, 16)
+        layout.setSpacing(10)
+
+        title = QLabel("ابزارهای اتوماسیون روبیکا")
+        title.setObjectName("h1")
+        subtitle = QLabel(
+            "این ابزارها روی همان صفحه روبیکا در برنامه کار می‌کنند؛ روند کار جلو چشمتان است."
+        )
+        subtitle.setObjectName("muted")
+        subtitle.setWordWrap(True)
+        layout.addWidget(title)
+        layout.addWidget(subtitle)
+
+        self.tabs = QTabWidget()
+        self.phone_tab = PhoneListTab(ctx, browser)
+        self.category_tab = CategoriesTab(ctx)
+        self.broadcast_tab = BroadcastTab(ctx, browser)
+        self.tabs.addTab(self.phone_tab, "لیست شماره‌ها")
+        self.tabs.addTab(self.category_tab, "دسته‌بندی‌ها")
+        self.tabs.addTab(self.broadcast_tab, "ارسال گروهی")
+        self.tabs.currentChanged.connect(self._on_tab_changed)
+        layout.addWidget(self.tabs, 1)
+
+    def refresh(self) -> None:
+        self.phone_tab.refresh()
+        self.category_tab.refresh()
+        self.broadcast_tab.refresh_categories()
+
+    def _on_tab_changed(self, _index: int) -> None:
+        self.refresh()
+
+    def shutdown(self) -> None:
+        self.phone_tab._stop_register()  # noqa: SLF001 - stop the queue on close
+        self.broadcast_tab.shutdown()

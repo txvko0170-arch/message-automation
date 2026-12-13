@@ -1,13 +1,11 @@
 """Small JSON persistence layer.
 
-All app data lives in a single directory (see ``default_data_dir``):
+All app data lives in one writable directory (see :func:`default_data_dir`):
 
-* ``settings.json``   delays and UI preferences
-* ``contacts.json``   contacts, consent and chat ids
-* ``templates.json``  saved message texts
-* ``logs.jsonl``      append-only operation log
-* ``token.enc``       encrypted Rubika bot token
-* ``secret.key``      local encryption key (file mode 0600)
+* ``automation.json``  the number list and the categories
+* ``account.json``     the phone number the user works with
+* ``logs.jsonl``       append-only operation log
+* ``web/``             the browser profile of the embedded Rubika page
 """
 
 from __future__ import annotations
@@ -16,7 +14,6 @@ import json
 import os
 import tempfile
 import threading
-from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Callable
 
@@ -70,62 +67,3 @@ class JsonStore:
             except OSError:
                 Path(tmp_name).unlink(missing_ok=True)
                 raise
-
-
-@dataclass
-class AppSettings:
-    """Persisted settings.  Delays are in seconds."""
-
-    min_delay: float = 10.0
-    max_delay: float = 20.0
-
-    def validate(self) -> str | None:
-        """Return an error message, or ``None`` when the values are usable."""
-        if self.min_delay < 0 or self.max_delay < 0:
-            return "فاصله زمانی نمی‌تواند منفی باشد."
-        if self.max_delay < self.min_delay:
-            return "حداکثر فاصله زمانی باید بزرگ‌تر یا مساوی حداقل باشد."
-        if self.min_delay < 1:
-            return "حداقل فاصله زمانی نباید کمتر از ۱ ثانیه باشد."
-        return None
-
-
-class SettingsStore:
-    """Loads and saves :class:`AppSettings`."""
-
-    def __init__(self, path: Path):
-        self._store = JsonStore(path, lambda: asdict(AppSettings()))
-
-    def load(self) -> AppSettings:
-        data = self._store.data
-        return AppSettings(
-            min_delay=float(data.get("min_delay", 10.0)),
-            max_delay=float(data.get("max_delay", 20.0)),
-        )
-
-    def save(self, settings: AppSettings) -> None:
-        self._store._data = asdict(settings)  # noqa: SLF001 - same package
-        self._store.save()
-
-
-class TemplateStore:
-    """Saved message texts, newest first."""
-
-    def __init__(self, path: Path):
-        self._store = JsonStore(path, lambda: {"version": 1, "templates": []})
-
-    def all(self) -> list[dict[str, str]]:
-        return list(self._store.data.get("templates", []))
-
-    def add(self, title: str, body: str) -> None:
-        templates = [t for t in self.all() if t.get("body") != body]
-        templates.insert(0, {"title": title.strip() or body[:32], "body": body})
-        self._store.data["templates"] = templates[:50]
-        self._store.save()
-
-    def delete(self, index: int) -> None:
-        templates = self.all()
-        if 0 <= index < len(templates):
-            del templates[index]
-            self._store.data["templates"] = templates
-            self._store.save()

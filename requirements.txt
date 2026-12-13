@@ -1,9 +1,6 @@
-# Runtime dependencies for OmniReach (Phase 1 - Rubika)
-PySide6>=6.6          # Desktop GUI (Qt)
-requests>=2.31        # HTTP calls to the Rubika Bot API
-openpyxl>=3.1         # Read .xlsx contact files
-cryptography>=42      # Encrypt the bot token at rest
-playwright>=1.44      # Personal-account channel: drives the Rubika web app
+# Runtime dependencies for OmniReach (Rubika channel)
+PySide6>=6.10            # Desktop GUI (Qt) with the embedded Chromium view
+PySide6-WebEngine>=6.10  # Qt WebEngine Widgets: the Rubika page inside the window
 
 # Development / test dependencies
 pytest>=8
