@@ -1,0 +1,106 @@
+name: Windows build
+
+# Builds OmniReach for Windows and publishes the version plus a zip file.
+on:
+  push:
+    branches: ["**"]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    name: Build Windows executable
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Read version
+        id: version
+        shell: pwsh
+        run: |
+          $v = python -c "import omnireach; print(omnireach.__version__)"
+          "VERSION=$v" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          "BUILD_DATE=" + (Get-Date -Format "yyyy-MM-dd") | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          Write-Host "OmniReach version: $v"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pyinstaller
+
+      - name: Run tests
+        run: python -m pytest tests -q
+
+      - name: Write Windows version info
+        shell: pwsh
+        run: |
+          $v = "${{ steps.version.outputs.VERSION }}"
+          $parts = ($v -split '[.-]') + @('0','0','0','0')
+          $file = @"
+          VSVersionInfo(
+            ffi=FixedFileInfo(
+              filevers=($($parts[0]), $($parts[1]), $($parts[2]), $($parts[3])),
+              prodvers=($($parts[0]), $($parts[1]), $($parts[2]), $($parts[3])),
+              mask=0x3f, flags=0x0, OS=0x40004, fileType=0x1, subtype=0x0, date=(0, 0)
+            ),
+            kids=[
+              StringFileInfo([StringTable('040904B0', [
+                StringStruct('CompanyName', 'OmniReach'),
+                StringStruct('FileDescription', 'OmniReach - Rubika messaging'),
+                StringStruct('FileVersion', '$v'),
+                StringStruct('InternalName', 'OmniReach'),
+                StringStruct('OriginalFilename', 'OmniReach.exe'),
+                StringStruct('ProductName', 'OmniReach'),
+                StringStruct('ProductVersion', '$v')
+              ])]),
+              VarFileInfo([VarStruct('Translation', [1033, 1200])])
+            ]
+          )
+          "@
+          $file | Out-File -FilePath version_info.txt -Encoding utf8
+
+      - name: Build executable
+        shell: pwsh
+        run: |
+          pyinstaller --noconfirm --clean --version-file version_info.txt OmniReach.spec
+
+      - name: Package zip
+        shell: pwsh
+        run: |
+          $v = "${{ steps.version.outputs.VERSION }}"
+          $name = "OmniReach-$v-windows-x64"
+          Compress-Archive -Path "dist/OmniReach/*" -DestinationPath "dist/$name.zip"
+          "ARTIFACT=$name" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+        id: package
+
+      - name: Show version in summary
+        shell: pwsh
+        run: |
+          $v = "${{ steps.version.outputs.VERSION }}"
+          $size = [math]::Round((Get-Item "dist/${{ steps.package.outputs.ARTIFACT }}.zip").Length / 1MB, 1)
+          @"
+          ## OmniReach
+
+          * **Version:** $v
+          * **Platform:** Windows x64
+          * **File:** ${{ steps.package.outputs.ARTIFACT }}.zip ($size MB)
+          * **Commit:** ${{ github.sha }}
+
+          Download the zip from the Artifacts section, unzip it, then run OmniReach.exe.
+          "@ | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
+
+      - name: Upload Windows build
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.package.outputs.ARTIFACT }}
+          path: dist/${{ steps.package.outputs.ARTIFACT }}.zip
+          retention-days: 90
