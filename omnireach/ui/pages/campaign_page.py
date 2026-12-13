@@ -150,9 +150,25 @@ class CampaignPage(QWidget):
     def _on_start(self) -> None:
         if self.is_running():
             return
-        if not self.ctx.connection.is_connected:
-            show_error(self, "بات متصل نیست", "ابتدا در صفحه «اتصال» به روبیکا وصل شوید.")
+        transport = self.ctx.active_transport()
+        if transport is None:
+            show_error(
+                self,
+                "کانالی متصل نیست",
+                "ابتدا در صفحه «حساب شخصی» وارد شوید یا در صفحه «اتصال بات» بات را وصل کنید.",
+            )
             return
+
+        if self.ctx.account_mode and self.min_delay.value() < 60:
+            # A person cannot write to strangers faster than this; keep it slow.
+            self.min_delay.setValue(60)
+            if self.max_delay.value() < 300:
+                self.max_delay.setValue(300)
+            show_info(
+                self,
+                "فاصله زمانی تنظیم شد",
+                "برای حساب شخصی، حداقل فاصله ۶۰ ثانیه و حداکثر ۳۰۰ ثانیه شد تا ارسال شبیه رفتار یک انسان باشد.",
+            )
 
         text = self.editor.toPlainText().strip()
         config = CampaignConfig(text, self.min_delay.value(), self.max_delay.value())
@@ -161,13 +177,13 @@ class CampaignPage(QWidget):
             show_error(self, "تنظیمات نامعتبر", problem)
             return
 
-        recipients = self.ctx.contacts.recipients()
+        recipients = self.ctx.recipients()
         if not recipients:
             show_info(
                 self,
                 "مخاطب مجاز نیست",
-                "هیچ مخاطبی هم‌زمان رضایت و شناسه چت ندارد.\n"
-                "در صفحه «مخاطبان» رضایت را ثبت کنید و شناسه چت را وارد کنید.",
+                "هیچ مخاطبی رضایت نداده است.\n"
+                "در صفحه «مخاطبان» رضایت را ثبت کنید؛ برای کانال بات، شناسه چت هم لازم است.",
             )
             return
 
@@ -268,13 +284,12 @@ class CampaignPage(QWidget):
     # ------------------------------------------------------------------- view
     def refresh(self) -> None:
         stats = self.ctx.contacts.stats()
+        channel = "حساب شخصی" if self.ctx.account_mode else ("بات رسمی" if self.ctx.connection.is_connected else "بدون کانال")
         self.recipients_label.setText(
-            f"مخاطبان مجاز: {stats['reachable']} از {stats['total']} · "
-            f"بدون رضایت: {stats['total'] - stats['granted']} · "
-            f"بدون شناسه چت: {stats['granted'] - stats['reachable']}"
+            f"کانال ارسال: {channel} · مخاطبان مجاز: {len(self.ctx.recipients())} از {stats['total']}"
         )
         if not self.is_running():
-            self.start_button.setEnabled(self.ctx.connection.is_connected)
+            self.start_button.setEnabled(self.ctx.active_transport() is not None)
 
     def shutdown(self) -> None:
         """Stop the campaign cleanly when the window closes."""

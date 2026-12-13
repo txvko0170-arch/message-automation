@@ -98,9 +98,15 @@ class ContactRepository:
             "reachable": sum(1 for c in contacts if c.can_receive),
         }
 
-    def recipients(self) -> list[Contact]:
-        """Contacts allowed to receive a message (consent + chat id)."""
-        return [c for c in self.all() if c.can_receive]
+    def recipients(self, require_chat_id: bool = True) -> list[Contact]:
+        """Contacts allowed to receive a message.
+
+        ``require_chat_id=False`` is used by the personal-account channel,
+        which finds the chat by phone number and needs no ``chat_id``.
+        """
+        if require_chat_id:
+            return [c for c in self.all() if c.can_receive]
+        return [c for c in self.all() if c.consent is Consent.GRANTED]
 
     # ----------------------------------------------------------------- write
     def _save(self, contacts: list[Contact]) -> None:

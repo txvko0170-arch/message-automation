@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
 
 from .. import APP_NAME, __version__
 from .context import AppContext
+from .pages.account_page import AccountPage
 from .pages.campaign_page import CampaignPage
 from .pages.connection_page import ConnectionPage
 from .pages.contacts_page import ContactsPage
@@ -26,7 +27,8 @@ from .widgets import Badge
 
 NAV_ITEMS = [
     ("dashboard", "داشبورد", "▦"),
-    ("connection", "اتصال", "⇄"),
+    ("connection", "اتصال بات", "⇄"),
+    ("account", "حساب شخصی", "◍"),
     ("contacts", "مخاطبان", "☰"),
     ("messaging", "پیام‌ها", "✎"),
     ("campaign", "کمپین", "▶"),
@@ -58,6 +60,7 @@ class MainWindow(QMainWindow):
         self.pages: dict[str, QWidget] = {
             "dashboard": DashboardPage(ctx, self.navigate),
             "connection": ConnectionPage(ctx),
+            "account": AccountPage(ctx),
             "contacts": ContactsPage(ctx),
             "messaging": MessagingPage(ctx, self._use_text_in_campaign),
             "campaign": CampaignPage(ctx),
@@ -67,6 +70,7 @@ class MainWindow(QMainWindow):
             self.stack.addWidget(self.pages[key])
 
         ctx.connection_changed.connect(self._on_connection_changed)
+        ctx.account_changed.connect(self._on_connection_changed)
         ctx.contacts_changed.connect(self._refresh_current)
         ctx.campaign_finished.connect(lambda _run: self._refresh_current())
 
@@ -148,11 +152,16 @@ class MainWindow(QMainWindow):
 
     # ----------------------------------------------------------------- status
     def _on_connection_changed(self) -> None:
-        connected = self.ctx.connection.is_connected
+        bot_connected = self.ctx.connection.is_connected
+        account_connected = self.ctx.account_mode
+        connected = bot_connected or account_connected
         self.status_badge.setText("متصل" if connected else "قطع")
         self.status_badge.set_tone("success" if connected else "danger")
-        bot = self.ctx.connection.bot
-        if connected:
+        if account_connected:
+            title = str((self.ctx.account.status().get("account") or {}).get("title") or "")
+            self.status_text.setText(f"حساب شخصی{(' · ' + title) if title else ''}")
+        elif bot_connected:
+            bot = self.ctx.connection.bot
             self.status_text.setText(bot.get("bot_title") or bot.get("username") or "بات متصل است")
         else:
             self.status_text.setText("اتصال برقرار نیست")
@@ -179,4 +188,5 @@ class MainWindow(QMainWindow):
                 return
         campaign.shutdown()
         self.pages["connection"].shutdown()
+        self.pages["account"].shutdown()
         event.accept()

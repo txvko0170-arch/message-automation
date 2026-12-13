@@ -34,6 +34,40 @@ class ConnectWorker(QThread):
             self.failed.emit(f"خطای پیش‌بینی‌نشده: {exc}")
 
 
+class BrowserSetupWorker(QThread):
+    """Downloads Chromium for the personal-account channel."""
+
+    progress = Signal(str)
+    succeeded = Signal(str)
+    failed = Signal(str)
+
+    def run(self) -> None:  # noqa: D401 - QThread entry point
+        from ..core.account import install_chromium
+
+        try:
+            output = install_chromium(progress=lambda message: self.progress.emit(message))
+            self.succeeded.emit(output)
+        except Exception as exc:  # noqa: BLE001 - a worker must never crash the app
+            self.failed.emit(str(exc))
+
+
+class AccountActionWorker(QThread):
+    """Runs one blocking browser action (send, snapshot) off the GUI thread."""
+
+    succeeded = Signal(object)
+    failed = Signal(str)
+
+    def __init__(self, action):
+        super().__init__()
+        self._action = action
+
+    def run(self) -> None:  # noqa: D401 - QThread entry point
+        try:
+            self.succeeded.emit(self._action())
+        except Exception as exc:  # noqa: BLE001
+            self.failed.emit(str(exc))
+
+
 class CampaignWorker(QThread):
     """Runs the campaign engine and reports progress to the GUI."""
 
@@ -57,12 +91,14 @@ class CampaignWorker(QThread):
         return self._stop.is_set()
 
     def run(self) -> None:
-        client = self._ctx.connection.client
-        if client is None:
-            self.failed.emit("بات متصل نیست. ابتدا در صفحه «اتصال» وصل شوید.")
+        transport = self._ctx.active_transport()
+        if transport is None:
+            self.failed.emit(
+                "هیچ کانالی متصل نیست. در صفحه «حساب شخصی» وارد شوید یا در صفحه «اتصال» بات را وصل کنید."
+            )
             return
 
-        engine = CampaignEngine(client, self._ctx.log)
+        engine = CampaignEngine(transport, self._ctx.log)
 
         def handle_result(record) -> None:
             if record.status is SendStatus.SENT:

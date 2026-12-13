@@ -66,7 +66,8 @@ class DashboardPage(QWidget):
         side.setSpacing(14)
         quick = Card("دسترسی سریع")
         for text, key in (
-            ("اتصال به روبیکا", "connection"),
+            ("ورود به حساب شخصی", "account"),
+            ("اتصال بات رسمی", "connection"),
             ("مدیریت مخاطبان", "contacts"),
             ("شروع کمپین", "campaign"),
             ("مشاهده گزارش‌ها", "logs"),
@@ -78,10 +79,10 @@ class DashboardPage(QWidget):
 
         guide = Card("راهنمای سریع")
         steps = QLabel(
-            "۱. در صفحه «اتصال» توکن بات را وارد کنید.\n"
+            "۱. در صفحه «حساب شخصی» با شماره و کد وارد شوید، یا در «اتصال بات» توکن بات را بدهید.\n"
             "۲. شماره مخاطبان را با فایل CSV یا Excel وارد کنید.\n"
-            "۳. شناسه چت هر مخاطب را ثبت کنید.\n"
-            "۴. رضایت مخاطب را ثبت کنید و کمپین را اجرا کنید."
+            "۳. رضایت مخاطب را ثبت کنید.\n"
+            "۴. متن کمپین را بنویسید و با فاصله زمانی ایمن اجرا کنید."
         )
         steps.setObjectName("muted")
         steps.setWordWrap(True)
@@ -103,8 +104,11 @@ class DashboardPage(QWidget):
             bot = ctx.connection.bot
             title = bot.get("bot_title") or bot.get("username") or "بات"
             self.connection_card.set_value("متصل", title, "success")
+        elif ctx.account_mode:
+            title = str((ctx.account.status().get("account") or {}).get("title") or "")
+            self.connection_card.set_value("متصل", f"حساب شخصی {title}".strip(), "success")
         else:
-            self.connection_card.set_value("قطع", "روی «اتصال» بزنید", "danger")
+            self.connection_card.set_value("قطع", "روی «حساب شخصی» یا «اتصال بات» بزنید", "danger")
 
         stats = ctx.contacts.stats()
         self.contacts_card.set_value(str(stats["total"]), f"{stats['revoked']} انصراف داده", "accent")

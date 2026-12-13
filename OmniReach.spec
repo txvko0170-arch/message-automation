@@ -3,17 +3,24 @@
 
 from pathlib import Path
 
+from PyInstaller.utils.hooks import collect_data_files, collect_submodules
+
 APP_NAME = "OmniReach"
 FONTS = Path("omnireach/assets/fonts")
 
 datas = [(str(path), "omnireach/assets/fonts") for path in FONTS.glob("*.ttf")]
 
+# The personal-account channel uses Playwright.  Its Node.js driver must ship
+# with the app; the Chromium browser itself is downloaded on first use.
+playwright_datas = collect_data_files("playwright")
+playwright_hidden = collect_submodules("playwright")
+
 a = Analysis(
     ["main.py"],
     pathex=[],
     binaries=[],
-    datas=datas,
-    hiddenimports=["openpyxl"],
+    datas=datas + playwright_datas,
+    hiddenimports=["openpyxl", *playwright_hidden],
     hookspath=[],
     runtime_hooks=[],
     excludes=[],

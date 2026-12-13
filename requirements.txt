@@ -3,6 +3,7 @@ PySide6>=6.6          # Desktop GUI (Qt)
 requests>=2.31        # HTTP calls to the Rubika Bot API
 openpyxl>=3.1         # Read .xlsx contact files
 cryptography>=42      # Encrypt the bot token at rest
+playwright>=1.44      # Personal-account channel: drives the Rubika web app
 
 # Development / test dependencies
 pytest>=8

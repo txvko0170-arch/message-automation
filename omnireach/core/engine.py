@@ -38,15 +38,25 @@ class CampaignConfig:
         return None
 
 
-def skip_reason(contact: Contact) -> str | None:
+def skip_reason(contact: Contact, transport: Transport | None = None) -> str | None:
     """Why a contact must not receive a message, or ``None`` if it can."""
     if contact.consent is Consent.REVOKED:
         return "مخاطب از دریافت پیام انصراف داده است."
     if contact.consent is not Consent.GRANTED:
         return "رضایت مخاطب ثبت نشده است."
+    if transport is not None and transport.supports_phone_numbers:
+        # The personal-account channel finds the chat by phone number.
+        if not contact.phone.strip():
+            return "شماره مخاطب ثبت نشده است."
+        return None
     if not contact.chat_id.strip():
         return "شناسه چت ثبت نشده است؛ مخاطب باید ابتدا بات را در روبیکا استارت کند."
     return None
+
+
+def address_of(contact: Contact, transport: Transport) -> str:
+    """The value the channel needs to reach the contact."""
+    return contact.phone if transport.supports_phone_numbers else contact.chat_id
 
 
 class CampaignEngine:
@@ -106,7 +116,7 @@ class CampaignEngine:
                 run.stats.aborted = True
                 break
 
-            reason = skip_reason(contact)
+            reason = skip_reason(contact, self._transport)
             if reason:
                 record = SendRecord(
                     phone=contact.phone,
@@ -119,7 +129,7 @@ class CampaignEngine:
                 run.stats.skipped += 1
             else:
                 try:
-                    message_id = self._transport.send_text(contact.chat_id, config.text)
+                    message_id = self._transport.send_text(address_of(contact, self._transport), config.text)
                     record = SendRecord(
                         phone=contact.phone,
                         status=SendStatus.SENT,

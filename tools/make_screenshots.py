@@ -69,6 +69,19 @@ def seed(ctx: AppContext) -> None:
     ctx.connection._token = "demo-token-1234567890"  # noqa: SLF001
     ctx.connection._state = "connected"  # noqa: SLF001
 
+    # Show the personal account in the logged-in state for the screenshots.
+    ctx.account._logged_in = True  # noqa: SLF001 - demo state only
+    ctx.account._set_status(  # noqa: SLF001
+        "logged_in",
+        "ورود به حساب انجام شد.",
+        account={"title": "روبیکا — حساب کاری", "url": "https://web.rubika.ir/"},
+        chats=[
+            {"name": "سارا محمدی", "preview": "سلام، قیمت محصول چنده؟"},
+            {"name": "رضا کریمی", "preview": "ممنون از راهنمایی‌تون"},
+            {"name": "مریم رضایی", "preview": "سفارش من کی می‌رسه؟"},
+        ],
+    )
+
     if not ctx.templates.all():
         ctx.templates.add("یادآوری جلسه", "سلام {name} عزیز،\nجلسه فردا ساعت ۱۰ برگزار می‌شود.")
 
@@ -90,6 +103,7 @@ def main() -> int:
     pages = [
         ("dashboard", "01-dashboard"),
         ("connection", "02-connection"),
+        ("account", "07-account"),
         ("contacts", "03-contacts"),
         ("messaging", "04-messaging"),
         ("campaign", "05-campaign"),
@@ -97,11 +111,13 @@ def main() -> int:
     ]
     for key, filename in pages:
         window.navigate(key)
-        app.processEvents()
         page = window.pages[key]
         refresh = getattr(page, "refresh", None)
         if callable(refresh):
             refresh()
+        for _ in range(3):
+            app.processEvents()
+        window.layout().activate()
         app.processEvents()
         target = OUT_DIR / f"{filename}.png"
         window.grab().save(str(target))

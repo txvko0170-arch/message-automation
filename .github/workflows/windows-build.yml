@@ -35,7 +35,7 @@ jobs:
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install "PySide6-Essentials>=6.6" requests openpyxl cryptography pytest pyinstaller
+          pip install "PySide6-Essentials>=6.6" requests openpyxl cryptography playwright pytest pyinstaller
 
       - name: Run tests
         run: python -m pytest tests -q
@@ -144,7 +144,9 @@ jobs:
           * آن را از حالت فشرده خارج کنید.
           * فایل OmniReach.exe را اجرا کنید.
 
-          ارسال فقط با API رسمی روبیکا و فقط به مخاطبان رضایت‌داده انجام می‌شود.
+          دو روش ارسال: حساب شخصی با ورود در مرورگر (شماره + کد پیامک) و بات رسمی با توکن.
+          در هر دو روش ارسال فقط به مخاطبان رضایت‌داده و با فاصله زمانی انجام می‌شود.
+          برای روش حساب شخصی، بار اول دکمه «نصب پیش‌نیاز مرورگر» را بزنید.
           "@
             gh release create $tag $zip --target "${{ github.sha }}" --title "OmniReach $v" --notes $notes
             if ($LASTEXITCODE -ne 0) { exit 1 }
