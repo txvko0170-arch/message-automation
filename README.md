@@ -115,6 +115,10 @@ omnireach/
 * فایل `OmniReach-<version>-windows-x64.zip` در بخش **Artifacts**.
 * فایل اجرایی `OmniReach.exe` داخل فولدر فشرده.
 
+هر push به شاخه `main` (یا هر تگ `v*`) یک **Release** با نام `v<version>` می‌سازد
+و فایل `OmniReach-<version>-windows-x64.zip` را به آن پیوست می‌کند.
+لینک دانلود: تب **Releases** در صفحه مخزن.
+
 اجرای دستی: در GitHub → تب **Actions** → **Windows build** → **Run workflow**.
 
 اجرای محلی روی ویندوز:
