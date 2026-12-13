@@ -87,26 +87,27 @@ jobs:
           path: build.log
           retention-days: 5
 
-      - name: Package zip
+      - name: Name the artifact
+        id: package
         shell: pwsh
         run: |
           $v = "${{ steps.version.outputs.VERSION }}"
           $name = "OmniReach-$v-windows-x64"
-          Compress-Archive -Path "dist/OmniReach/*" -DestinationPath "dist/$name.zip"
+          $bytes = (Get-ChildItem dist/OmniReach -Recurse -File | Measure-Object Length -Sum).Sum
+          $mb = [math]::Round($bytes / 1MB, 1)
           "ARTIFACT=$name" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
-        id: package
+          "SIZE=$mb" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
 
       - name: Show version in summary
         shell: pwsh
         run: |
           $v = "${{ steps.version.outputs.VERSION }}"
-          $size = [math]::Round((Get-Item "dist/${{ steps.package.outputs.ARTIFACT }}.zip").Length / 1MB, 1)
           @"
           ## OmniReach
 
           * **Version:** $v
           * **Platform:** Windows x64
-          * **File:** ${{ steps.package.outputs.ARTIFACT }}.zip ($size MB)
+          * **Artifact:** ${{ steps.package.outputs.ARTIFACT }} (${{ steps.package.outputs.SIZE }} MB)
           * **Commit:** ${{ github.sha }}
 
           Download the zip from the Artifacts section, unzip it, then run OmniReach.exe.
@@ -116,5 +117,5 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: ${{ steps.package.outputs.ARTIFACT }}
-          path: dist/${{ steps.package.outputs.ARTIFACT }}.zip
+          path: dist/OmniReach/
           retention-days: 90
