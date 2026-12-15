@@ -366,25 +366,41 @@ FIND_CLICK_JS = (
     + """
 const action = __ACTION__;
 const value = __VALUE__;
+const selector = __SELECTOR__;
 const clicked = window.__omniClicked || (window.__omniClicked = new Set());
 let target = null;
 let label = '';
+// A selector that the user picked from the page wins over the automatic finder.
+let picked = null;
+if (selector) {
+  try {
+    const list = [...document.querySelectorAll(selector)].filter(visible);
+    picked = list.length ? list[0] : null;
+  } catch (err) { picked = null; }
+}
 if (action === 'click_fab') {
-  if (value) {
+  if (picked) { target = picked; label = 'انتخابگر ' + selector; }
+  if (!target && value) {
     let list = [];
     try { list = [...document.querySelectorAll(value)].filter(visible); } catch (err) { list = []; }
     if (list.length) { target = list[0]; label = 'انتخابگر ' + value; }
   }
   if (!target) { target = findFab(clicked); label = 'دکمه گرد آبی'; }
 } else if (action === 'click_text') {
-  const words = value ? [value] : ['پیام جدید', 'مخاطب جدید', 'افزودن مخاطب', 'new message', 'new contact'];
-  target = findTextAction(words);
-  label = 'گزینه «' + words[0] + '»';
+  if (picked) { target = picked; label = 'انتخابگر ' + selector; }
+  if (!target) {
+    const words = value ? [value] : ['پیام جدید', 'مخاطب جدید', 'افزودن مخاطب', 'new message', 'new contact'];
+    target = findTextAction(words);
+    label = 'گزینه «' + words[0] + '»';
+  }
 } else if (action === 'click_form_button') {
-  const dlg = findDialog();
-  if (!dlg) return {ok: false, detail: 'پنجره «افزودن مخاطب جدید» باز نیست.'};
-  target = findDialogButton(dlg, value || 'افزودن');
-  label = 'دکمه «' + (value || 'افزودن') + '»';
+  if (picked) { target = picked; label = 'انتخابگر ' + selector; }
+  if (!target) {
+    const dlg = findDialog();
+    if (!dlg) return {ok: false, detail: 'پنجره «افزودن مخاطب جدید» باز نیست.'};
+    target = findDialogButton(dlg, value || 'افزودن');
+    label = 'دکمه «' + (value || 'افزودن') + '»';
+  }
 }
 if (!target) {
   return {ok: false, detail: 'دکمه این مرحله در صفحه پیدا نشد (' + label + ').'};
@@ -533,5 +549,129 @@ DUMP_JS = """
     elements: items,
     blue_buttons: blueButtons,
   };
+})()
+"""
+
+# Select/Inspect mode: the user moves the mouse over the page, the element under
+# the cursor gets an orange frame, and a click picks it.  The script builds a
+# CSS selector for the picked element and writes it on ``window.__omniPick``.
+# The Python side polls that value.  Esc cancels the mode.
+PICK_INIT_JS = """
+(function () {
+  if (window.__omniPickCleanup) {
+    try { window.__omniPickCleanup(); } catch (err) { /* ignore */ }
+  }
+  const host = document.body || document.documentElement;
+  if (!host) return {ok: false, detail: 'صفحه آماده نیست.'};
+  window.__omniPick = {done: false, cancelled: false, selector: '', text: '', tag: '', detail: ''};
+  window.__omniPicking = true;
+  const textOf = (el) => String((el && (el.innerText || el.textContent)) || '')
+    .replace(/\\s+/g, ' ').trim();
+  const esc = (value) => {
+    if (window.CSS && typeof CSS.escape === 'function') return CSS.escape(String(value));
+    return String(value).replace(/[^a-zA-Z0-9_-]/g, '\\\\$&');
+  };
+  const unique = (sel) => {
+    try { return document.querySelectorAll(sel).length === 1; } catch (err) { return false; }
+  };
+  const selectorOf = (el) => {
+    if (el.id && unique('#' + esc(el.id))) return '#' + esc(el.id);
+    const parts = [];
+    let node = el;
+    for (let i = 0; i < 8 && node && node.nodeType === 1; i += 1) {
+      if (node === document.body || node === document.documentElement) break;
+      let part = node.tagName.toLowerCase();
+      const classes = [...node.classList].filter((name) => name && name.length <= 40).slice(0, 2);
+      if (classes.length) part += '.' + classes.map(esc).join('.');
+      const parent = node.parentElement;
+      if (parent) {
+        const same = [...parent.children].filter((child) => child.tagName === node.tagName);
+        if (same.length > 1) part += ':nth-of-type(' + (same.indexOf(node) + 1) + ')';
+      }
+      parts.unshift(part);
+      const candidate = parts.join(' > ');
+      if (unique(candidate)) return candidate;
+      if (!parent) break;
+      node = parent;
+    }
+    return parts.join(' > ');
+  };
+  const box = document.createElement('div');
+  box.setAttribute('data-omni-pick', '1');
+  box.style.cssText = 'position:fixed;left:0;top:0;width:0;height:0;z-index:2147483646;'
+    + 'border:2px solid #ff8a00;background:rgba(255,138,0,0.18);border-radius:4px;'
+    + 'box-sizing:border-box;pointer-events:none;display:none;';
+  const tip = document.createElement('div');
+  tip.setAttribute('data-omni-pick', '1');
+  tip.textContent = 'روی دکمه یا المان مورد نظر کلیک کنید — Esc برای لغو';
+  tip.style.cssText = 'position:fixed;top:10px;left:50%;transform:translateX(-50%);'
+    + 'z-index:2147483647;background:#1f2937;color:#ffffff;padding:8px 16px;'
+    + 'border-radius:8px;font:13px Tahoma,sans-serif;direction:rtl;pointer-events:none;'
+    + 'box-shadow:0 2px 12px rgba(0,0,0,0.4);';
+  host.appendChild(box);
+  host.appendChild(tip);
+  let current = null;
+  const pickable = (target) => {
+    if (!target || target.nodeType !== 1) return null;
+    if (target === document.body || target === document.documentElement) return null;
+    if (target.closest && target.closest('[data-omni-pick]')) return null;
+    const rect = target.getBoundingClientRect();
+    if (rect.width < 2 || rect.height < 2) return null;
+    return target;
+  };
+  const cleanup = () => {
+    document.removeEventListener('mousemove', onMove, true);
+    document.removeEventListener('click', onClick, true);
+    document.removeEventListener('keydown', onKey, true);
+    try { box.remove(); } catch (err) { /* ignore */ }
+    try { tip.remove(); } catch (err) { /* ignore */ }
+    window.__omniPickCleanup = null;
+    window.__omniPicking = false;
+  };
+  const onMove = (event) => {
+    const el = pickable(event.target);
+    if (el === current) return;
+    current = el;
+    if (!el) { box.style.display = 'none'; return; }
+    const rect = el.getBoundingClientRect();
+    box.style.display = 'block';
+    box.style.left = Math.round(rect.left) + 'px';
+    box.style.top = Math.round(rect.top) + 'px';
+    box.style.width = Math.round(rect.width) + 'px';
+    box.style.height = Math.round(rect.height) + 'px';
+  };
+  const onClick = (event) => {
+    const el = pickable(event.target);
+    if (!el) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (event.stopImmediatePropagation) event.stopImmediatePropagation();
+    const selector = selectorOf(el);
+    const text = textOf(el).slice(0, 60);
+    const tag = el.tagName.toLowerCase();
+    cleanup();
+    window.__omniPick = {done: true, cancelled: false, selector: selector, text: text, tag: tag, detail: ''};
+  };
+  const onKey = (event) => {
+    if (event.key !== 'Escape') return;
+    event.preventDefault();
+    cleanup();
+    window.__omniPick = {done: true, cancelled: true, selector: '', text: '', tag: '', detail: ''};
+  };
+  window.__omniPickCleanup = cleanup;
+  document.addEventListener('mousemove', onMove, true);
+  document.addEventListener('click', onClick, true);
+  document.addEventListener('keydown', onKey, true);
+  return {ok: true};
+})()
+"""
+
+PICK_STOP_JS = """
+(function () {
+  if (window.__omniPickCleanup) {
+    try { window.__omniPickCleanup(); } catch (err) { /* ignore */ }
+  }
+  window.__omniPicking = false;
+  return {ok: true};
 })()
 """

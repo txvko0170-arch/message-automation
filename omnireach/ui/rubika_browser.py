@@ -25,6 +25,8 @@ from .web_scripts import (
     DUMP_JS,
     FILL_FORM_JS,
     FIND_CLICK_JS,
+    PICK_INIT_JS,
+    PICK_STOP_JS,
     PROBE_JS,
     SEND_BODY,
     STEP_MS,
@@ -51,6 +53,8 @@ class RubikaBrowser(QWidget):
     load_state = Signal(bool)
     progress = Signal(int)
     address = Signal(str)
+    pick_finished = Signal(dict)  # Select/Inspect result: selector or cancelled
+    picking_changed = Signal(bool)
 
     def __init__(self, data_dir: Path, parent: QWidget | None = None):
         super().__init__(parent)
@@ -59,6 +63,7 @@ class RubikaBrowser(QWidget):
         self._view = None
         self._tasks: dict[int, QTimer] = {}
         self._job: dict[str, Any] | None = None
+        self._pick: dict[str, Any] | None = None
         self._build()
 
     # ---------------------------------------------------------------- widgets
@@ -75,6 +80,11 @@ class RubikaBrowser(QWidget):
 
         self.home_button = make_button("خانه", tooltip="باز کردن صفحه اصلی روبیکا")
         self.reload_button = make_button("بارگذاری مجدد")
+        self.pick_button = make_button(
+            "انتخاب المان (Select/Inspect)",
+            tooltip="روی این دکمه بزنید، بعد در صفحه روی دکمه یا المانی که می‌خواهید کلیک کنید. برنامه انتخابگر CSS آن را می‌سازد و در مرحله ورک‌فلو ذخیره می‌کند.",
+        )
+        self.pick_button.setCheckable(True)
         self.dump_button = make_button("ذخیره ساختار صفحه", tooltip="برای عیب‌یابی ابزارها")
         self.address_label = QLabel("web.rubika.ir")
         self.address_label.setObjectName("muted")
@@ -82,6 +92,7 @@ class RubikaBrowser(QWidget):
 
         bar_layout.addWidget(self.home_button)
         bar_layout.addWidget(self.reload_button)
+        bar_layout.addWidget(self.pick_button)
         bar_layout.addWidget(self.dump_button)
         bar_layout.addWidget(self.address_label, 1)
         layout.addWidget(bar)
@@ -101,6 +112,7 @@ class RubikaBrowser(QWidget):
             layout.addWidget(message, 1)
             self.home_button.setEnabled(False)
             self.reload_button.setEnabled(False)
+            self.pick_button.setEnabled(False)
             self.dump_button.setEnabled(False)
             return
 
@@ -127,6 +139,8 @@ class RubikaBrowser(QWidget):
         self.home_button.clicked.connect(self.home)
         self.reload_button.clicked.connect(self.reload)
         self.dump_button.clicked.connect(self.save_page_structure)
+        self.pick_button.clicked.connect(self._toggle_pick)
+        self.picking_changed.connect(self._on_picking_changed)
         self.home()
 
     # ------------------------------------------------------------------ state
@@ -211,7 +225,12 @@ class RubikaBrowser(QWidget):
             script = _body(FILL_FORM_JS, NAME=job["name"], PHONE=job["phone"])
             self._run_js(script, lambda result: self._after_fill(job, step, result))
         elif action in ("click_fab", "click_text", "click_form_button"):
-            script = _body(FIND_CLICK_JS, ACTION=action, VALUE=value)
+            script = _body(
+                FIND_CLICK_JS,
+                ACTION=action,
+                VALUE=value,
+                SELECTOR=str(step.get("selector") or ""),
+            )
             self._run_js(script, lambda result: self._after_find(job, step, result))
         else:
             job["index"] += 1
@@ -347,6 +366,108 @@ class RubikaBrowser(QWidget):
             return
         timer.start()
 
+    # ------------------------------------------------------------ pick element
+    @property
+    def picking(self) -> bool:
+        """True while Select/Inspect mode is waiting for a click in the page."""
+        return self._pick is not None
+
+    def _toggle_pick(self, _checked: bool = False) -> None:
+        if self._pick is not None:
+            self.cancel_pick()
+        else:
+            self.start_pick()
+
+    def _on_picking_changed(self, active: bool) -> None:
+        self.pick_button.blockSignals(True)
+        self.pick_button.setChecked(active)
+        self.pick_button.blockSignals(False)
+        self.pick_button.setText(
+            "لغو انتخاب المان" if active else "انتخاب المان (Select/Inspect)"
+        )
+
+    def start_pick(self, timeout: float = 180.0) -> None:
+        """Let the user click one element of the page and read its CSS selector."""
+        if self._view is None:
+            self.log.emit("مرورگر داخلی در دسترس نیست.")
+            self.picking_changed.emit(False)
+            return
+        self._end_pick()
+        state = {"done": False, "started": time.monotonic(), "timeout": timeout}
+        timer = QTimer(self)
+        timer.setInterval(200)
+
+        def finish(data: dict[str, Any]) -> None:
+            if state["done"]:
+                return
+            self._end_pick()
+            self.pick_finished.emit(data)
+
+        def read(result: Any) -> None:
+            data = _loads(result)
+            if state["done"] or not isinstance(data, dict) or not data.get("done"):
+                return
+            finish(data)
+
+        def poll() -> None:
+            if state["done"] or self._view is None:
+                return
+            if time.monotonic() - state["started"] > timeout:
+                finish(
+                    {
+                        "done": True,
+                        "cancelled": True,
+                        "selector": "",
+                        "detail": "زمان انتخاب المان تمام شد.",
+                    }
+                )
+                return
+            try:
+                self._view.page().runJavaScript("window.__omniPick || null", 0, read)
+            except Exception:  # noqa: BLE001 - page may be gone
+                finish(
+                    {
+                        "done": True,
+                        "cancelled": True,
+                        "selector": "",
+                        "detail": "ارتباط با صفحه قطع شد.",
+                    }
+                )
+
+        timer.timeout.connect(poll)
+        self._tasks[id(timer)] = timer
+        self._pick = {"timer": timer, "state": state}
+        self._run_js(PICK_INIT_JS, lambda _result: poll())
+        timer.start()
+        self.picking_changed.emit(True)
+
+    def cancel_pick(self) -> None:
+        """Leave Select/Inspect mode without a result."""
+        if self._pick is None:
+            return
+        self._end_pick()
+        self.pick_finished.emit(
+            {
+                "done": True,
+                "cancelled": True,
+                "selector": "",
+                "detail": "انتخاب المان لغو شد.",
+            }
+        )
+
+    def _end_pick(self) -> None:
+        pick = self._pick
+        if pick is None:
+            return
+        self._pick = None
+        pick["state"]["done"] = True
+        timer = pick["timer"]
+        timer.stop()
+        timer.deleteLater()
+        self._tasks.pop(id(timer), None)
+        self._run_js(PICK_STOP_JS, lambda _result: None)
+        self.picking_changed.emit(False)
+
     def save_page_structure(self) -> None:
         """Write the visible elements of the page to a JSON file."""
         if self._view is None:
@@ -440,6 +561,14 @@ class RubikaBrowser(QWidget):
     # --------------------------------------------------------------- lifecycle
     def shutdown(self) -> None:
         self._job = None
+        pick = self._pick
+        if pick is not None:
+            pick["state"]["done"] = True
+            timer = pick["timer"]
+            timer.stop()
+            timer.deleteLater()
+            self._tasks.pop(id(timer), None)
+            self._pick = None
         for timer in list(self._tasks.values()):
             timer.stop()
             timer.deleteLater()

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (
+    QApplication,
     QFrame,
     QHBoxLayout,
     QLabel,
@@ -36,6 +37,7 @@ class RubikaPage(QWidget):
         self.ctx = ctx
         self.browser = RubikaBrowser(ctx.data_dir)
         self.automation = AutomationPage(ctx, self.browser)
+        self._pick_step_id: str | None = None
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -49,6 +51,8 @@ class RubikaPage(QWidget):
         layout.addWidget(self.stack, 1)
 
         self.automation.browser_requested.connect(self.open_browser)
+        self.automation.pick_requested.connect(self._start_pick)
+        self.browser.pick_finished.connect(self._pick_done)
         self.browser.log.connect(self._on_browser_log)
         self.browser.load_state.connect(self._on_load_state)
         self.browser.progress.connect(self._on_progress)
@@ -151,6 +155,39 @@ class RubikaPage(QWidget):
         self.stack.setCurrentWidget(self.browser)
         self.back_button.hide()
         self.gear_button.show()
+
+    # ------------------------------------------------------- pick an element
+    def _start_pick(self, step_id: str) -> None:
+        """Go to the Rubika page and turn on Select/Inspect for one step."""
+        if not self.browser.available:
+            self.automation.workflow_tab.pick_cancelled(
+                step_id, "مرورگر داخلی روبیکا در دسترس نیست."
+            )
+            return
+        self._pick_step_id = step_id
+        self.open_browser()
+        self.browser.start_pick()
+
+    def _pick_done(self, data: dict) -> None:
+        step_id = self._pick_step_id
+        self._pick_step_id = None
+        result = data or {}
+        selector = str(result.get("selector") or "").strip()
+        detail = str(result.get("detail") or "").strip()
+        if step_id:
+            self.open_automation()
+            self.automation.tabs.setCurrentWidget(self.automation.workflow_tab)
+            if selector:
+                self.automation.workflow_tab.apply_pick(step_id, selector)
+            else:
+                self.automation.workflow_tab.pick_cancelled(
+                    step_id, detail or "انتخاب المان لغو شد."
+                )
+            return
+        if selector:
+            QApplication.clipboard().setText(selector)
+            self.ctx.log.log("INFO", "انتخابگر CSS از صفحه گرفته شد", selector=selector)
+            self.page_label.setText(f"انتخابگر CSS (در کلیپ‌بورد کپی شد): {selector}")
 
     # ------------------------------------------------------------------ status
     def probe(self) -> None:

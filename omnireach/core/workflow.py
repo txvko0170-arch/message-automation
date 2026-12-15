@@ -4,6 +4,10 @@ The workflow is a list of steps.  Each step has an action and a value:
 
 * ``click_fab``: click a round button.  ``value`` is an optional CSS selector;
   when it is empty the script finds the floating blue button itself.
+
+Every click step also has a ``selector`` field.  It is a CSS selector that the
+user picks from the page with the «انتخاب المان» (Select/Inspect) button.  When
+it is set, the step clicks that element and the automatic finder is skipped.
 * ``click_text``: click an element with a text, for example «پیام جدید» in the
   menu that opens from the pencil button.
 * ``fill_form``: write the contact name and phone in the «افزودن مخاطب جدید»
@@ -33,6 +37,7 @@ class WorkflowStep:
     value: str = ""
     enabled: bool = True
     hint: str = ""
+    selector: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -42,6 +47,7 @@ class WorkflowStep:
             "value": self.value,
             "enabled": self.enabled,
             "hint": self.hint,
+            "selector": self.selector,
         }
 
     @classmethod
@@ -54,6 +60,7 @@ class WorkflowStep:
             value=str(data.get("value", base.value if base else "") or ""),
             enabled=bool(data.get("enabled", base.enabled if base else True)),
             hint=str(data.get("hint") or (base.hint if base else "")),
+            selector=str(data.get("selector", base.selector if base else "") or ""),
         )
 
 
@@ -64,7 +71,7 @@ DEFAULT_STEPS: list[dict[str, str | bool]] = [
         "action": "click_fab",
         "value": "",
         "enabled": True,
-        "hint": "اختیاری: انتخابگر CSS این دکمه (مثلاً button.fab). خالی بگذارید تا خودش دکمه گرد آبی را پیدا کند.",
+        "hint": "اختیاری: انتخابگر CSS این دکمه. اگر خالی باشد خودش دکمه گرد آبی را پیدا می‌کند. برای پر کردن دقیق، دکمه «انتخاب المان از صفحه» را بزنید و در صفحه روبیکا روی مداد کلیک کنید.",
     },
     {
         "id": "new_message",
@@ -72,7 +79,7 @@ DEFAULT_STEPS: list[dict[str, str | bool]] = [
         "action": "click_text",
         "value": "پیام جدید",
         "enabled": True,
-        "hint": "متنی که روی گزینه منو نوشته شده است. اگر متن در روبیکا عوض شد، اینجا اصلاح کنید.",
+        "hint": "متنی که روی گزینه منو نوشته شده است. اگر متن در روبیکا عوض شد، اینجا اصلاح کنید. یا با دکمه «انتخاب المان از صفحه» روی همان گزینه کلیک کنید.",
     },
     {
         "id": "plus",
@@ -80,7 +87,7 @@ DEFAULT_STEPS: list[dict[str, str | bool]] = [
         "action": "click_fab",
         "value": "",
         "enabled": True,
-        "hint": "اختیاری: انتخابگر CSS این دکمه. خالی بگذارید تا خودش دکمه گرد آبی را پیدا کند.",
+        "hint": "اختیاری: انتخابگر CSS این دکمه. اگر خالی باشد خودش دکمه گرد آبی را پیدا می‌کند. برای پر کردن دقیق، دکمه «انتخاب المان از صفحه» را بزنید و در صفحه روبیکا روی + کلیک کنید.",
     },
     {
         "id": "fill",
@@ -96,7 +103,7 @@ DEFAULT_STEPS: list[dict[str, str | bool]] = [
         "action": "click_form_button",
         "value": "افزودن",
         "enabled": True,
-        "hint": "متن دکمه داخل پنجره «افزودن مخاطب جدید».",
+        "hint": "متن دکمه داخل پنجره «افزودن مخاطب جدید». یا با دکمه «انتخاب المان از صفحه» روی همان دکمه کلیک کنید.",
     },
 ]
 

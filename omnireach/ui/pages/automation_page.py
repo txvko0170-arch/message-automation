@@ -48,6 +48,7 @@ class PhoneListTab(QWidget):
     """Name + number rows, registered in the Rubika contacts one by one."""
 
     view_browser = Signal()  # ask the page to show the Rubika browser
+    open_workflow = Signal()  # ask the page to show the workflow tab
 
     def __init__(self, ctx: AppContext, browser: RubikaBrowser, parent: QWidget | None = None):
         super().__init__(parent)
@@ -102,6 +103,11 @@ class PhoneListTab(QWidget):
         self.stop_button.clicked.connect(self._stop_register)
         self.delete_button = make_button("حذف از لیست")
         self.delete_button.clicked.connect(self._delete_selected)
+        self.workflow_button = make_button(
+            "اصلاح مراحل (ورک‌فلو)",
+            tooltip="رفتن به تب ورک‌فلو برای اصلاح مرحله‌ای که درست کار نمی‌کند، با انتخاب المان از صفحه",
+        )
+        self.workflow_button.clicked.connect(lambda: self.open_workflow.emit())
         self.delay_spin = QSpinBox()
         self.delay_spin.setRange(1, 60)
         self.delay_spin.setValue(2)
@@ -113,6 +119,7 @@ class PhoneListTab(QWidget):
         actions.addWidget(self.register_selected_button)
         actions.addWidget(self.stop_button)
         actions.addWidget(self.delete_button)
+        actions.addWidget(self.workflow_button)
         actions.addSpacing(8)
         actions.addWidget(QLabel("تاخیر بین کلیک‌ها:"))
         actions.addWidget(self.delay_spin)
@@ -617,6 +624,8 @@ class BroadcastTab(QWidget):
 class WorkflowTab(QWidget):
     """Shows the contact registration steps and lets the user edit each one."""
 
+    pick_requested = Signal(str)  # step id that should get a picked CSS selector
+
     def __init__(self, ctx: AppContext, parent: QWidget | None = None):
         super().__init__(parent)
         self.ctx = ctx
@@ -631,12 +640,15 @@ class WorkflowTab(QWidget):
                 "این مراحل هنگام «ثبت در روبیکا» به ترتیب انجام می‌شوند. روی هر مرحله در جدول "
                 "کلیک کنید تا در کادر پایین ببینید و اصلاحش کنید. اگر مرحله‌ای در روبیکا عوض شد "
                 "(مثلاً متن منو یا متن دکمه)، همان را اینجا تغییر دهید یا مرحله را غیرفعال کنید. "
+                "اگر نمی‌دانید انتخابگر CSS چیست، مرحله را انتخاب کنید و دکمه «انتخاب المان از "
+                "صفحه» را بزنید؛ برنامه به صفحه روبیکا می‌رود، شما روی همان دکمه‌ای که باید زده "
+                "شود کلیک می‌کنید و انتخابگر آن خودکار در همین مرحله ذخیره می‌شود. "
                 "کلیک‌ها با موس واقعی در برنامه انجام می‌شوند و حلقه نارنجی جای کلیک را نشان می‌دهد."
             )
         )
 
         self.table = make_table(
-            ["مرحله", "مقدار (انتخابگر CSS یا متن دکمه)", "فعال"], stretch_column=1
+            ["مرحله", "انتخابگر یا مقدار", "فعال"], stretch_column=1
         )
         self.table.itemSelectionChanged.connect(self._on_select)
         layout.addWidget(self.table, 1)
@@ -657,6 +669,25 @@ class WorkflowTab(QWidget):
         self.enabled_check = QCheckBox("این مرحله انجام شود")
         row.addWidget(self.enabled_check)
         card.body.addLayout(row)
+
+        pick_row = QHBoxLayout()
+        pick_row.setSpacing(8)
+        pick_row.addWidget(QLabel("انتخابگر CSS:"))
+        self.selector_input = QLineEdit()
+        self.selector_input.setLayoutDirection(Qt.LeftToRight)
+        self.selector_input.setPlaceholderText(
+            "با دکمه «انتخاب المان از صفحه» پر می‌شود؛ یا خودتان CSS بنویسید"
+        )
+        self.pick_button = make_button(
+            "انتخاب المان از صفحه (Select / Inspect)",
+            "primary",
+            "به صفحه روبیکا می‌رویم. روی این دکمه بزنید، بعد در صفحه روی دکمه یا المان مورد نظر "
+            "کلیک کنید تا انتخابگر آن در همین مرحله ذخیره شود.",
+        )
+        self.pick_button.clicked.connect(self._start_pick)
+        pick_row.addWidget(self.selector_input, 1)
+        pick_row.addWidget(self.pick_button)
+        card.body.addLayout(pick_row)
 
         actions = QHBoxLayout()
         actions.setSpacing(8)
@@ -682,7 +713,7 @@ class WorkflowTab(QWidget):
         self.table.blockSignals(True)
         self.table.setRowCount(len(self._steps))
         for row, step in enumerate(self._steps):
-            values = [step.title, step.value or "— (خودکار)", "بله" if step.enabled else "خیر"]
+            values = [step.title, step.selector or step.value or "— (خودکار)", "بله" if step.enabled else "خیر"]
             for column, text in enumerate(values):
                 item = QTableWidgetItem(text)
                 item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
@@ -723,20 +754,29 @@ class WorkflowTab(QWidget):
         self.editor_title.setText(step.title)
         self.editor_hint.setText(step.hint)
         self.value_input.setText(step.value)
+        self.selector_input.setText(step.selector)
         self.enabled_check.setChecked(step.enabled)
         editable = step.action != "fill_form"
         self.value_input.setEnabled(editable)
+        self.selector_input.setEnabled(editable)
+        self.pick_button.setEnabled(editable)
         if not editable:
             self.value_input.setPlaceholderText("این مرحله خودکار است و مقدار ندارد")
+            self.selector_input.setPlaceholderText("این مرحله خودکار است و انتخابگر ندارد")
         else:
             self.value_input.setPlaceholderText(
                 "مثلاً: پیام جدید یا یک انتخابگر CSS مثل button.fab"
+            )
+            self.selector_input.setPlaceholderText(
+                "با دکمه «انتخاب المان از صفحه» پر می‌شود؛ یا خودتان CSS بنویسید"
             )
         self.save_button.setEnabled(True)
         self.status.setText("")
 
     def _set_editor_enabled(self, enabled: bool) -> None:
         self.value_input.setEnabled(enabled)
+        self.selector_input.setEnabled(enabled)
+        self.pick_button.setEnabled(enabled)
         self.enabled_check.setEnabled(enabled)
         self.save_button.setEnabled(enabled)
 
@@ -747,10 +787,59 @@ class WorkflowTab(QWidget):
             return
         if step.action != "fill_form":
             step.value = self.value_input.text().strip()
+            step.selector = self.selector_input.text().strip()
         step.enabled = self.enabled_check.isChecked()
         self.ctx.workflow.save(self._steps)
         self.refresh()
         _set_status(self.status, f"مرحله «{step.title}» ذخیره شد.", "success")
+
+    # ----------------------------------------------------------- pick element
+    def _start_pick(self, _checked: bool = False) -> None:
+        step = self._find_step(self._selected_id())
+        if step is None:
+            _set_status(self.status, "اول یک مرحله را در جدول انتخاب کنید.", "danger")
+            return
+        if step.action == "fill_form":
+            _set_status(self.status, "این مرحله خودکار است و انتخابگر لازم ندارد.", "danger")
+            return
+        _set_status(
+            self.status,
+            "به صفحه روبیکا می‌رویم. روی دکمه مورد نظر در صفحه کلیک کنید (Esc = لغو).",
+            "info",
+        )
+        self.pick_requested.emit(step.id)
+
+    def apply_pick(self, step_id: str, selector: str) -> None:
+        """Save the selector that the user picked from the Rubika page."""
+        self.refresh()
+        self._select_step(step_id)
+        step = self._find_step(step_id)
+        if step is None:
+            return
+        step.selector = selector
+        self.ctx.workflow.save(self._steps)
+        self.refresh()
+        self._select_step(step_id)
+        self._load_editor(step_id)
+        _set_status(
+            self.status,
+            f"انتخابگر «{selector}» برای مرحله «{step.title}» ذخیره شد؛ از این به بعد همان المان کلیک می‌شود.",
+            "success",
+        )
+
+    def pick_cancelled(self, step_id: str, detail: str = "") -> None:
+        self.refresh()
+        self._select_step(step_id)
+        self._load_editor(step_id)
+        _set_status(self.status, detail or "انتخاب المان لغو شد.", "warning")
+
+    def _select_step(self, step_id: str) -> None:
+        for row, step in enumerate(self._steps):
+            if step.id == step_id:
+                self.table.blockSignals(True)
+                self.table.selectRow(row)
+                self.table.blockSignals(False)
+                break
 
     def _reset(self) -> None:
         self._steps = self.ctx.workflow.reset()
@@ -762,6 +851,7 @@ class AutomationPage(QWidget):
     """Gear panel: the tools, in tabs."""
 
     browser_requested = Signal()
+    pick_requested = Signal(str)
 
     def __init__(self, ctx: AppContext, browser: RubikaBrowser, parent: QWidget | None = None):
         super().__init__(parent)
@@ -784,9 +874,11 @@ class AutomationPage(QWidget):
         self.tabs = QTabWidget()
         self.phone_tab = PhoneListTab(ctx, browser)
         self.phone_tab.view_browser.connect(self._show_browser)
+        self.phone_tab.open_workflow.connect(self._show_workflow)
         self.category_tab = CategoriesTab(ctx)
         self.broadcast_tab = BroadcastTab(ctx, browser)
         self.workflow_tab = WorkflowTab(ctx)
+        self.workflow_tab.pick_requested.connect(self.pick_requested.emit)
         self.tabs.addTab(self.phone_tab, "لیست شماره‌ها")
         self.tabs.addTab(self.category_tab, "دسته‌بندی‌ها")
         self.tabs.addTab(self.broadcast_tab, "ارسال گروهی")
@@ -805,6 +897,10 @@ class AutomationPage(QWidget):
 
     def _show_browser(self) -> None:
         self.browser_requested.emit()
+
+    def _show_workflow(self) -> None:
+        self.tabs.setCurrentWidget(self.workflow_tab)
+        self.workflow_tab.refresh()
 
     def shutdown(self) -> None:
         self.phone_tab._stop_register()  # noqa: SLF001 - stop the queue on close
