@@ -48,6 +48,7 @@ class RubikaPage(QWidget):
         self.stack.addWidget(self.automation)
         layout.addWidget(self.stack, 1)
 
+        self.automation.browser_requested.connect(self.open_browser)
         self.browser.log.connect(self._on_browser_log)
         self.browser.load_state.connect(self._on_load_state)
         self.browser.progress.connect(self._on_progress)

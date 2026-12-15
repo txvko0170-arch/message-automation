@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtWidgets import (
     QComboBox,
     QHBoxLayout,
@@ -25,7 +25,7 @@ from ..rubika_browser import RubikaBrowser
 from ..theme import COLORS
 from ..widgets import Card, hint_label, make_button, make_table, notice_label
 
-REGISTER_GAP_MS = 8000  # time for the page to settle between two contacts
+REGISTER_GAP_MS = 2000  # pause between two contacts
 
 
 def _status_label(text: str = "") -> QLabel:
@@ -44,6 +44,8 @@ def _set_status(label: QLabel, text: str, tone: str = "muted") -> None:
 class PhoneListTab(QWidget):
     """Name + number rows, registered in the Rubika contacts one by one."""
 
+    view_browser = Signal()  # ask the page to show the Rubika browser
+
     def __init__(self, ctx: AppContext, browser: RubikaBrowser, parent: QWidget | None = None):
         super().__init__(parent)
         self.ctx = ctx
@@ -51,6 +53,7 @@ class PhoneListTab(QWidget):
         self._queue: list[PhoneEntry] = []
         self._active: PhoneEntry | None = None
         self._registering = False
+        self._failed = 0
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(16, 14, 16, 14)
@@ -58,8 +61,10 @@ class PhoneListTab(QWidget):
 
         layout.addWidget(
             hint_label(
-                "شماره‌ها را با نام وارد کنید. دکمه «ثبت در روبیکا» هر شماره را در "
-                "مخاطبین همان حسابی که در مرورگر باز است اضافه می‌کند."
+                "شماره‌ها را با نام وارد کنید و در لیست پایین جمع کنید. وقتی «ثبت در روبیکا» را "
+                "بزنید، برنامه خودش سراغ صفحه روبیکا می‌رود، مداد و + را می‌زند، فرم "
+                "«افزودن مخاطب جدید» را پر می‌کند و «افزودن» را می‌زند. بین کلیک‌ها ۲ ثانیه "
+                "صبر می‌کند و این کار را برای همه شماره‌های ثبت‌نشده تکرار می‌کند."
             )
         )
 
@@ -84,17 +89,17 @@ class PhoneListTab(QWidget):
 
         actions = QHBoxLayout()
         actions.setSpacing(8)
-        self.register_button = make_button("ثبت در روبیکا", "primary")
-        self.register_button.clicked.connect(self._register_selected)
-        self.register_all_button = make_button("ثبت همه شماره‌های ثبت‌نشده")
-        self.register_all_button.clicked.connect(self._register_all)
+        self.register_button = make_button("ثبت در روبیکا", "primary", "ثبت همه شماره‌های ثبت‌نشده در مخاطبین روبیکا")
+        self.register_button.clicked.connect(self._register_all)
+        self.register_selected_button = make_button("ثبت مورد انتخاب‌شده")
+        self.register_selected_button.clicked.connect(self._register_selected)
         self.stop_button = make_button("توقف ثبت", "danger")
         self.stop_button.clicked.connect(self._stop_register)
         self.delete_button = make_button("حذف از لیست")
         self.delete_button.clicked.connect(self._delete_selected)
         self.count_label = _status_label()
         actions.addWidget(self.register_button)
-        actions.addWidget(self.register_all_button)
+        actions.addWidget(self.register_selected_button)
         actions.addWidget(self.stop_button)
         actions.addWidget(self.delete_button)
         actions.addStretch(1)
@@ -141,8 +146,8 @@ class PhoneListTab(QWidget):
         has_selection = self._selected_id() is not None
         busy = self._registering
         self.delete_button.setEnabled(has_selection and not busy)
-        self.register_button.setEnabled(has_selection and not busy)
-        self.register_all_button.setEnabled(not busy and bool(self.ctx.store.pending_phones()))
+        self.register_selected_button.setEnabled(has_selection and not busy)
+        self.register_button.setEnabled(not busy and bool(self.ctx.store.pending_phones()))
         self.stop_button.setEnabled(busy)
         for widget in (self.name_input, self.phone_input):
             widget.setEnabled(not busy)
@@ -187,8 +192,10 @@ class PhoneListTab(QWidget):
             _set_status(self.status, "مرورگر داخلی روبیکا در دسترس نیست.", "danger")
             return
         self._queue = list(entries)
+        self._failed = 0
         self._registering = True
         self._sync_buttons()
+        self.view_browser.emit()
         self._next_register()
 
     def _next_register(self) -> None:
@@ -213,14 +220,15 @@ class PhoneListTab(QWidget):
             self.ctx.store.mark_registered(entry.id)
             self.ctx.log.log("SUCCESS", "مخاطب در روبیکا ثبت شد", phone=entry.phone)
         else:
+            self._failed += 1
             self.ctx.log.log("ERROR", "ثبت مخاطب در روبیکا نشد", phone=entry.phone, error=detail)
         _set_status(self.status, detail, "success" if ok else "danger")
         self._active = None
         self.refresh()
-        if ok and self._registering and self._queue:
+        if self._registering and self._queue:
             QTimer.singleShot(REGISTER_GAP_MS, self._next_register)
         else:
-            self._finish_register()
+            self._finish_register(ok and self._failed == 0)
 
     def _stop_register(self) -> None:
         self._registering = False
@@ -228,12 +236,21 @@ class PhoneListTab(QWidget):
         _set_status(self.status, "ثبت متوقف شد.", "muted")
         self._sync_buttons()
 
-    def _finish_register(self) -> None:
+    def _finish_register(self, success: bool | None = None) -> None:
         self._registering = False
         self._queue.clear()
         self._active = None
         self.refresh()
         self._sync_buttons()
+        if success is not None:
+            if success:
+                _set_status(self.status, "ثبت همه شماره‌ها در روبیکا تمام شد.", "success")
+            else:
+                _set_status(
+                    self.status,
+                    f"ثبت تمام شد؛ {self._failed} شماره ثبت نشد. جزئیات در گزارش‌هاست.",
+                    "warning",
+                )
 
 
 class CategoriesTab(QWidget):
@@ -541,6 +558,8 @@ class BroadcastTab(QWidget):
 class AutomationPage(QWidget):
     """Gear panel: the three tools, in tabs."""
 
+    browser_requested = Signal()
+
     def __init__(self, ctx: AppContext, browser: RubikaBrowser, parent: QWidget | None = None):
         super().__init__(parent)
         self.ctx = ctx
@@ -561,6 +580,7 @@ class AutomationPage(QWidget):
 
         self.tabs = QTabWidget()
         self.phone_tab = PhoneListTab(ctx, browser)
+        self.phone_tab.view_browser.connect(self._show_browser)
         self.category_tab = CategoriesTab(ctx)
         self.broadcast_tab = BroadcastTab(ctx, browser)
         self.tabs.addTab(self.phone_tab, "لیست شماره‌ها")
@@ -576,6 +596,9 @@ class AutomationPage(QWidget):
 
     def _on_tab_changed(self, _index: int) -> None:
         self.refresh()
+
+    def _show_browser(self) -> None:
+        self.browser_requested.emit()
 
     def shutdown(self) -> None:
         self.phone_tab._stop_register()  # noqa: SLF001 - stop the queue on close

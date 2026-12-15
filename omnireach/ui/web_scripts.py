@@ -149,46 +149,134 @@ return {ok: false, step: 'enter',
 """
 )
 
+STEP_MS = 2000  # wait time between two clicks in the Rubika page
+
 ADD_CONTACT_BODY = (
     HELPERS
     + """
 const name = __NAME__;
 const phone = __PHONE__;
+const STEP = Number(__STEP__);
 
-// 1) Open the contacts page.
-if (!clickByText(['مخاطبین', 'مخاطب‌ها', 'contacts'])) {
-  return {ok: false, step: 'nav',
-    detail: 'دکمه مخاطبین پیدا نشد. صفحه مخاطبین را در مرورگر باز کنید و دوباره بزنید.'};
+// The floating round blue buttons of Rubika: pencil (new chat) and + (new contact).
+const roundBlue = (el) => {
+  if (!visible(el)) return false;
+  const rect = el.getBoundingClientRect();
+  const w = rect.width, h = rect.height;
+  if (w < 34 || w > 90 || Math.abs(w - h) > 14) return false;
+  const style = getComputedStyle(el);
+  const m = String(style.backgroundColor || '').match(/rgba?\\((\\d+),\\s*(\\d+),\\s*(\\d+)/);
+  if (!m) return false;
+  const r = +m[1], g = +m[2], b = +m[3];
+  if (!(b > 165 && b - r > 60 && b >= g - 10)) return false;
+  const radius = parseFloat(style.borderTopLeftRadius || style.borderRadius || '0');
+  return radius >= Math.min(w, h) * 0.3 || radius >= 12;
+};
+const positioned = (el) => {
+  let node = el;
+  for (let i = 0; i < 6 && node && node !== document.body; i += 1, node = node.parentElement) {
+    const pos = getComputedStyle(node).position;
+    if (pos === 'fixed' || pos === 'absolute') return true;
+  }
+  return false;
+};
+const findFab = () => {
+  const hits = [...document.querySelectorAll('button, [role="button"], a, div, span')]
+    .filter(roundBlue)
+    .map((el) => ({el, top: el.getBoundingClientRect().top, float: positioned(el)}));
+  if (!hits.length) return null;
+  const floating = hits.filter((item) => item.float);
+  const pool = floating.length ? floating : hits;
+  pool.sort((a, b) => b.top - a.top);
+  const node = pool[0].el;
+  return node.closest('button, [role="button"], a') || node;
+};
+const findDialog = () => {
+  let best = null;
+  const nodes = [...document.querySelectorAll('div, form, section, aside, [role="dialog"]')];
+  for (const el of nodes) {
+    if (!visible(el)) continue;
+    const text = textOf(el);
+    if (!text.includes('افزودن مخاطب جدید')) continue;
+    const inputs = [...el.querySelectorAll('input')].filter(visible);
+    if (!inputs.length) continue;
+    if (!best || text.length < best.text.length) best = {el, text, inputs};
+  }
+  return best;
+};
+const fieldHint = (el) => {
+  const parts = [el.getAttribute('placeholder'), el.getAttribute('aria-label'),
+    el.getAttribute('name'), el.getAttribute('id')];
+  if (el.id) {
+    try {
+      const label = document.querySelector('label[for="' + CSS.escape(el.id) + '"]');
+      if (label) parts.push(textOf(label));
+    } catch (err) { /* ignore bad id */ }
+  }
+  const near = el.closest('label, div');
+  if (near) parts.push(textOf(near).slice(0, 60));
+  return parts.filter(Boolean).join(' ').toLowerCase();
+};
+
+// 1) Click the pencil button on the chat list (or + on the contacts page).
+let fab = findFab();
+if (!fab) {
+  const back = [...document.querySelectorAll('[aria-label], [title], button, [role="button"]')]
+    .filter((el) => visible(el) && /بازگشت|back/i.test(
+      (el.getAttribute('aria-label') || '') + ' ' + (el.getAttribute('title') || '') + ' ' + textOf(el)))
+    .pop();
+  if (back) { back.click(); await sleep(STEP); fab = findFab(); }
 }
-await sleep(1600);
-
-// 2) Open the "new contact" form.
-if (!clickByText(['افزودن مخاطب', 'مخاطب جدید', 'افزودن', 'جدید', 'add contact', 'new contact', '+'])) {
-  return {ok: false, step: 'add', detail: 'دکمه «افزودن مخاطب» پیدا نشد.'};
+if (!fab) {
+  return {ok: false, step: 'pencil',
+    detail: 'دکمه مداد در صفحه روبیکا پیدا نشد. صفحه اصلی روبیکا (لیست گفتگوها) را باز کنید و دوباره بزنید.'};
 }
-await sleep(1400);
+fab.click();
+await sleep(STEP);
 
-const fields = [...document.querySelectorAll('input, textarea')].filter(visible);
-if (fields.length < 1) {
-  return {ok: false, step: 'form', detail: 'فرم مخاطب جدید باز نشد.'};
+// 2) If the new-contact window is not open yet, click the + button.
+let dlg = findDialog();
+if (!dlg) {
+  const plus = findFab();
+  if (plus) { plus.click(); await sleep(STEP); dlg = findDialog(); }
 }
-const hintOf = (el) => ((el.getAttribute('placeholder') || '') + ' '
-  + (el.getAttribute('aria-label') || '') + ' ' + (el.getAttribute('type') || '')).toLowerCase();
-const phoneField = fields.find((el) => /tel|phone|شماره|تلفن|موبایل/.test(hintOf(el)))
-  || fields[fields.length - 1];
-const nameField = fields.find((el) => el !== phoneField && /نام|name/.test(hintOf(el)))
-  || fields.find((el) => el !== phoneField);
-if (nameField) setValue(nameField, name);
-setValue(phoneField, phone);
-await sleep(700);
+if (!dlg) {
+  return {ok: false, step: 'dialog',
+    detail: 'پنجره «افزودن مخاطب جدید» باز نشد. دکمه + صفحه مخاطبین را ببینید.'};
+}
 
-// 3) Save the form.
-if (!clickByText(['ذخیره', 'ثبت', 'افزودن', 'save', 'create'])) {
+// 3) Fill the form: name and mobile number.
+const inputs = dlg.inputs;
+const hints = inputs.map(fieldHint);
+const phoneIdx = hints.findIndex((h) => /شماره|همراه|موبایل|تلفن|tel|phone|mobile/.test(h));
+const lastIdx = hints.findIndex((h) => /خانوادگی|last/.test(h));
+const pIdx = phoneIdx >= 0 ? phoneIdx : inputs.length - 1;
+let nameIdx = hints.findIndex((h, i) => i !== pIdx && i !== lastIdx && /نام|name/.test(h));
+if (nameIdx < 0) nameIdx = inputs.findIndex((_, i) => i !== pIdx && i !== lastIdx);
+if (nameIdx >= 0) setValue(inputs[nameIdx], name);
+setValue(inputs[pIdx], phone);
+await sleep(STEP);
+
+// 4) Click «افزودن» inside the window.
+const addNodes = [...dlg.el.querySelectorAll('button, [role="button"], div, span')]
+  .filter((el) => visible(el) && textOf(el).replace(/\\s+/g, '') === 'افزودن')
+  .map((el) => el.closest('button, [role="button"]') || el)
+  .filter((el, i, arr) => arr.indexOf(el) === i);
+if (!addNodes.length) {
   return {ok: false, step: 'save',
-    detail: 'دکمه ذخیره پیدا نشد. نام و شماره در فرم نوشته شد؛ خودتان ذخیره کنید.'};
+    detail: 'دکمه «افزودن» پیدا نشد. نام و شماره در فرم نوشته شد؛ خودتان افزودن را بزنید.'};
 }
-await sleep(1600);
-return {ok: true, step: 'saved', detail: 'مخاطب ' + name + ' (' + phone + ') ثبت شد.'};
+addNodes[0].click();
+await sleep(STEP);
+
+// 5) Check that the form closed.
+const still = findDialog();
+if (still) {
+  const msg = textOf(still.el).slice(0, 140);
+  return {ok: false, step: 'save',
+    detail: 'پنجره «افزودن مخاطب جدید» بسته نشد (احتمالاً شماره تکراری است). متن پنجره: ' + msg};
+}
+return {ok: true, step: 'saved', detail: 'مخاطب ' + name + ' (' + phone + ') در روبیکا ثبت شد.'};
 """
 )
 

@@ -24,6 +24,7 @@ from .web_scripts import (
     DUMP_JS,
     PROBE_JS,
     SEND_BODY,
+    STEP_MS,
     TASK_WRAPPER,
 )
 from .widgets import make_button
@@ -163,9 +164,11 @@ class RubikaBrowser(QWidget):
     def add_contact(
         self, name: str, phone: str, callback: Callable[[bool, str], None]
     ) -> None:
-        """Add one contact in the Rubika contacts page."""
+        """Add one contact: pencil button, + button, form, «افزودن»."""
         self._run_task(
-            _body(ADD_CONTACT_BODY, NAME=name, PHONE=phone), callback, timeout=120
+            _body(ADD_CONTACT_BODY, NAME=name, PHONE=phone, STEP=STEP_MS),
+            callback,
+            timeout=120,
         )
 
     def save_page_structure(self) -> None:
