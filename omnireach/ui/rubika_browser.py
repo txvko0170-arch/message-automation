@@ -162,13 +162,18 @@ class RubikaBrowser(QWidget):
         self._run_task(_body(SEND_BODY, TARGET=target, TEXT=text), callback, timeout=150)
 
     def add_contact(
-        self, name: str, phone: str, callback: Callable[[bool, str], None]
+        self,
+        name: str,
+        phone: str,
+        callback: Callable[[bool, str], None],
+        step_ms: int = STEP_MS,
     ) -> None:
         """Add one contact: pencil button, + button, form, «افزودن»."""
+        step_ms = max(400, int(step_ms))
         self._run_task(
-            _body(ADD_CONTACT_BODY, NAME=name, PHONE=phone, STEP=STEP_MS),
+            _body(ADD_CONTACT_BODY, NAME=name, PHONE=phone, STEP=step_ms),
             callback,
-            timeout=120,
+            timeout=max(120.0, 6 * (step_ms / 1000.0) + 30.0),
         )
 
     def save_page_structure(self) -> None:

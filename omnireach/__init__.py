@@ -5,5 +5,5 @@ window, the user logs in there by hand, and the automation tools (number
 list, categories, slow delivery) work on top of that same page.
 """
 
-__version__ = "0.5.0"
+__version__ = "0.6.0"
 APP_NAME = "OmniReach"

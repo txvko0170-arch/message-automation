@@ -149,60 +149,110 @@ return {ok: false, step: 'enter',
 """
 )
 
-STEP_MS = 2000  # wait time between two clicks in the Rubika page
+STEP_MS = 2000  # default wait time between two clicks in the Rubika page
 
 ADD_CONTACT_BODY = (
     HELPERS
     + """
 const name = __NAME__;
 const phone = __PHONE__;
-const STEP = Number(__STEP__);
+const STEP = Math.max(400, Number(__STEP__) || 2000);
+const compact = (value) => String(value == null ? '' : value)
+  .replace(/[\\s\\u200c\\u200d\\u200e\\u200f]+/g, '');
+const norm = (value) => compact(value).toLowerCase();
+
+// Rubika buttons answer to pointer and mouse events, not only to click().
+const clickReal = (el) => {
+  try { el.scrollIntoView({block: 'center', inline: 'center'}); } catch (err) { /* ignore */ }
+  const rect = el.getBoundingClientRect();
+  const x = rect.left + rect.width / 2;
+  const y = rect.top + rect.height / 2;
+  const base = {bubbles: true, cancelable: true, view: window,
+    clientX: x, clientY: y, button: 0};
+  const pointer = (type, buttons) => {
+    const init = Object.assign({}, base, {pointerId: 1, pointerType: 'mouse', isPrimary: true, buttons});
+    el.dispatchEvent(typeof PointerEvent === 'function' ? new PointerEvent(type, init) : new MouseEvent(type, init));
+  };
+  pointer('pointerdown', 1);
+  el.dispatchEvent(new MouseEvent('mousedown', base));
+  pointer('pointerup', 0);
+  el.dispatchEvent(new MouseEvent('mouseup', Object.assign({}, base, {buttons: 0})));
+  if (typeof el.click === 'function') el.click();
+  else el.dispatchEvent(new MouseEvent('click', Object.assign({}, base, {buttons: 0})));
+};
 
 // The floating round blue buttons of Rubika: pencil (new chat) and + (new contact).
+const blueFrom = (value) => {
+  const m = String(value || '').match(/rgba?\\((\\d+),\\s*(\\d+),\\s*(\\d+)(?:,\\s*([\\d.]+))?/);
+  if (!m) return false;
+  const r = +m[1], g = +m[2], b = +m[3];
+  const a = m[4] === undefined ? 1 : +m[4];
+  return a > 0.1 && b > 145 && b - r > 45 && b >= g - 20;
+};
 const roundBlue = (el) => {
   if (!visible(el)) return false;
   const rect = el.getBoundingClientRect();
   const w = rect.width, h = rect.height;
-  if (w < 34 || w > 90 || Math.abs(w - h) > 14) return false;
+  if (w < 28 || w > 110 || Math.abs(w - h) > 18) return false;
   const style = getComputedStyle(el);
-  const m = String(style.backgroundColor || '').match(/rgba?\\((\\d+),\\s*(\\d+),\\s*(\\d+)/);
-  if (!m) return false;
-  const r = +m[1], g = +m[2], b = +m[3];
-  if (!(b > 165 && b - r > 60 && b >= g - 10)) return false;
+  if (!blueFrom(style.backgroundColor) && !blueFrom(style.backgroundImage)) return false;
   const radius = parseFloat(style.borderTopLeftRadius || style.borderRadius || '0');
   return radius >= Math.min(w, h) * 0.3 || radius >= 12;
 };
-const positioned = (el) => {
+const floating = (el) => {
   let node = el;
-  for (let i = 0; i < 6 && node && node !== document.body; i += 1, node = node.parentElement) {
+  for (let i = 0; i < 8 && node && node !== document.body; i += 1, node = node.parentElement) {
     const pos = getComputedStyle(node).position;
     if (pos === 'fixed' || pos === 'absolute') return true;
   }
   return false;
 };
-const findFab = () => {
-  const hits = [...document.querySelectorAll('button, [role="button"], a, div, span')]
-    .filter(roundBlue)
-    .map((el) => ({el, top: el.getBoundingClientRect().top, float: positioned(el)}));
-  if (!hits.length) return null;
-  const floating = hits.filter((item) => item.float);
-  const pool = floating.length ? floating : hits;
-  pool.sort((a, b) => b.top - a.top);
-  const node = pool[0].el;
-  return node.closest('button, [role="button"], a') || node;
-};
-const findDialog = () => {
-  let best = null;
-  const nodes = [...document.querySelectorAll('div, form, section, aside, [role="dialog"]')];
+const findFab = (skip) => {
+  const nodes = [...document.querySelectorAll('button, [role="button"], a, div, span')];
+  const hits = [];
   for (const el of nodes) {
-    if (!visible(el)) continue;
-    const text = textOf(el);
-    if (!text.includes('افزودن مخاطب جدید')) continue;
-    const inputs = [...el.querySelectorAll('input')].filter(visible);
-    if (!inputs.length) continue;
-    if (!best || text.length < best.text.length) best = {el, text, inputs};
+    if (!roundBlue(el)) continue;
+    if ([...el.children].some((child) => roundBlue(child))) continue;
+    if (skip) {
+      let used = false;
+      for (const other of skip) {
+        if (other === el || other.contains(el) || el.contains(other)) { used = true; break; }
+      }
+      if (used) continue;
+    }
+    const rect = el.getBoundingClientRect();
+    hits.push({el, top: rect.top, left: rect.left, float: floating(el)});
   }
-  return best;
+  if (!hits.length) return null;
+  const pool = hits.some((item) => item.float) ? hits.filter((item) => item.float) : hits;
+  pool.sort((a, b) => (b.top - a.top) || (b.left - a.left));
+  return pool[0].el;
+};
+const findTextAction = (words) => {
+  const wanted = words.map(norm);
+  const nodes = [...document.querySelectorAll('button, [role="button"], a, li, div, span')];
+  const hits = nodes.filter((el) => {
+    if (!visible(el)) return false;
+    const text = norm(textOf(el));
+    if (!text || text.length > 40) return false;
+    return wanted.some((word) => text === word || text.includes(word));
+  });
+  const targets = deepest(hits);
+  for (const node of targets) {
+    const target = node.closest('button, [role="button"], a, li, [tabindex]') || node;
+    if (visible(target)) return target;
+  }
+  return null;
+};
+const findBack = () => {
+  const nodes = [...document.querySelectorAll('[aria-label], [title], button, [role="button"]')];
+  const hits = nodes.filter((el) => {
+    if (!visible(el)) return false;
+    const hint = (el.getAttribute('aria-label') || '') + ' '
+      + (el.getAttribute('title') || '') + ' ' + textOf(el);
+    return /بازگشت|back/i.test(hint);
+  });
+  return hits.length ? hits[hits.length - 1] : null;
 };
 const fieldHint = (el) => {
   const parts = [el.getAttribute('placeholder'), el.getAttribute('aria-label'),
@@ -214,62 +264,130 @@ const fieldHint = (el) => {
     } catch (err) { /* ignore bad id */ }
   }
   const near = el.closest('label, div');
-  if (near) parts.push(textOf(near).slice(0, 60));
-  return parts.filter(Boolean).join(' ').toLowerCase();
+  if (near) parts.push(textOf(near).slice(0, 80));
+  return norm(parts.filter(Boolean).join(' '));
+};
+const findDialog = () => {
+  let best = null;
+  const nodes = [...document.querySelectorAll('div, form, section, aside, [role="dialog"]')];
+  for (const el of nodes) {
+    if (!visible(el)) continue;
+    const text = norm(textOf(el));
+    if (!text) continue;
+    const inputs = [...el.querySelectorAll('input')].filter(visible);
+    if (!inputs.length) continue;
+    const titled = text.includes('مخاطبجدید');
+    const form = inputs.length >= 3 && text.includes('افزودن');
+    if (!titled && !form) continue;
+    if (!best || text.length < best.text.length) best = {el, text, inputs};
+  }
+  return best;
+};
+const waitDialog = async (ms) => {
+  const end = Date.now() + ms;
+  for (;;) {
+    const found = findDialog();
+    if (found) return found;
+    if (Date.now() >= end) return null;
+    await sleep(300);
+  }
 };
 
-// 1) Click the pencil button on the chat list (or + on the contacts page).
-let fab = findFab();
-if (!fab) {
-  const back = [...document.querySelectorAll('[aria-label], [title], button, [role="button"]')]
-    .filter((el) => visible(el) && /بازگشت|back/i.test(
-      (el.getAttribute('aria-label') || '') + ' ' + (el.getAttribute('title') || '') + ' ' + textOf(el)))
-    .pop();
-  if (back) { back.click(); await sleep(STEP); fab = findFab(); }
-}
-if (!fab) {
-  return {ok: false, step: 'pencil',
-    detail: 'دکمه مداد در صفحه روبیکا پیدا نشد. صفحه اصلی روبیکا (لیست گفتگوها) را باز کنید و دوباره بزنید.'};
-}
-fab.click();
-await sleep(STEP);
-
-// 2) If the new-contact window is not open yet, click the + button.
+// 1) Open the «افزودن مخاطب جدید» window: pencil, then + (or the window may
+// already be open).  Every button gets a real pointer click.
 let dlg = findDialog();
-if (!dlg) {
-  const plus = findFab();
-  if (plus) { plus.click(); await sleep(STEP); dlg = findDialog(); }
+const clicked = new Set();
+let last = null;
+let sameTries = 0;
+let note = 'دکمه‌ای پیدا نشد';
+for (let attempt = 0; attempt < 5 && !dlg; attempt += 1) {
+  let target = null;
+  let kind = '';
+  if (last && last.isConnected && visible(last)) {
+    const menu = findTextAction(['مخاطب جدید', 'افزودن مخاطب', 'new contact']);
+    if (menu && !clicked.has(menu)) {
+      target = menu;
+      kind = 'گزینه «مخاطب جدید»';
+    } else if (sameTries < 1) {
+      target = last;
+      kind = 'کلیک دوباره روی همان دکمه';
+      sameTries += 1;
+    } else {
+      break;
+    }
+  } else {
+    const menu = findTextAction(['مخاطب جدید', 'افزودن مخاطب', 'new contact']);
+    if (menu && !clicked.has(menu)) {
+      target = menu;
+      kind = 'گزینه «مخاطب جدید»';
+      sameTries = 0;
+    } else {
+      const fab = findFab(clicked);
+      if (fab) { target = fab; kind = 'دکمه گرد آبی'; sameTries = 0; }
+    }
+    if (!target) {
+      const back = findBack();
+      if (back && !clicked.has(back)) { target = back; kind = 'دکمه بازگشت'; sameTries = 0; }
+    }
+    if (!target) break;
+  }
+  clicked.add(target);
+  last = target;
+  note = kind;
+  clickReal(target);
+  dlg = await waitDialog(Math.max(STEP, 1200));
+  if (!dlg) await sleep(250);
 }
 if (!dlg) {
   return {ok: false, step: 'dialog',
-    detail: 'پنجره «افزودن مخاطب جدید» باز نشد. دکمه + صفحه مخاطبین را ببینید.'};
+    detail: 'پنجره «افزودن مخاطب جدید» باز نشد (آخرین کار: ' + note
+      + '). صفحه روبیکا را ببینید؛ اگر پنجره‌ای باز است آن را ببندید و دوباره بزنید.'};
 }
 
-// 3) Fill the form: name and mobile number.
+// 2) Fill the form: name and mobile number.
 const inputs = dlg.inputs;
 const hints = inputs.map(fieldHint);
-const phoneIdx = hints.findIndex((h) => /شماره|همراه|موبایل|تلفن|tel|phone|mobile/.test(h));
-const lastIdx = hints.findIndex((h) => /خانوادگی|last/.test(h));
+const phoneIdx = hints.findIndex((h) => /شماره|همراه|موبایل|تلفن|phone|mobile|tel/.test(h));
+const lastIdx = hints.findIndex((h) => /خانوادگی|last|family/.test(h));
 const pIdx = phoneIdx >= 0 ? phoneIdx : inputs.length - 1;
 let nameIdx = hints.findIndex((h, i) => i !== pIdx && i !== lastIdx && /نام|name/.test(h));
 if (nameIdx < 0) nameIdx = inputs.findIndex((_, i) => i !== pIdx && i !== lastIdx);
 if (nameIdx >= 0) setValue(inputs[nameIdx], name);
 setValue(inputs[pIdx], phone);
-await sleep(STEP);
+await sleep(350);
+if (nameIdx >= 0) inputs[nameIdx].blur();
+inputs[pIdx].blur();
+await sleep(Math.min(STEP, 1000));
+if (nameIdx >= 0) setValue(inputs[nameIdx], name);
+setValue(inputs[pIdx], phone);
+await sleep(250);
 
-// 4) Click «افزودن» inside the window.
-const addNodes = [...dlg.el.querySelectorAll('button, [role="button"], div, span')]
-  .filter((el) => visible(el) && textOf(el).replace(/\\s+/g, '') === 'افزودن')
+// 3) Click «افزودن» inside the window.
+const addNodes = [...dlg.el.querySelectorAll('button, [role="button"], div, span, a')]
+  .filter((el) => visible(el) && norm(textOf(el)) === 'افزودن')
   .map((el) => el.closest('button, [role="button"]') || el)
   .filter((el, i, arr) => arr.indexOf(el) === i);
 if (!addNodes.length) {
   return {ok: false, step: 'save',
     detail: 'دکمه «افزودن» پیدا نشد. نام و شماره در فرم نوشته شد؛ خودتان افزودن را بزنید.'};
 }
-addNodes[0].click();
-await sleep(STEP);
+const addButton = addNodes[0];
+const cls = String(addButton.className || '');
+const disabled = addButton.disabled === true
+  || addButton.getAttribute('aria-disabled') === 'true'
+  || /(^|\\s)(disabled|pointer-events-none)(\\s|$)/.test(cls);
+if (disabled) {
+  return {ok: false, step: 'save',
+    detail: 'دکمه «افزودن» غیرفعال است؛ احتمالاً نام یا شماره درست پر نشده. فرم را ببینید.'};
+}
+clickReal(addButton);
 
-// 5) Check that the form closed.
+// 4) Check that the form closed.
+const end = Date.now() + Math.max(STEP * 2, 2500);
+while (Date.now() < end) {
+  if (!findDialog()) break;
+  await sleep(300);
+}
 const still = findDialog();
 if (still) {
   const msg = textOf(still.el).slice(0, 140);
@@ -322,11 +440,35 @@ DUMP_JS = """
       cls: String(el.className || '').slice(0, 100),
     });
   });
+  const blueButtons = [];
+  const blueish = (value) => {
+    const m = String(value || '').match(/rgba?\\((\\d+),\\s*(\\d+),\\s*(\\d+)/);
+    if (!m) return false;
+    const r = +m[1], g = +m[2], b = +m[3];
+    return b > 145 && b - r > 45 && b >= g - 20;
+  };
+  document.querySelectorAll('div, span, button, a, [role="button"]').forEach((el) => {
+    if (blueButtons.length >= 80 || !visible(el)) return;
+    const style = getComputedStyle(el);
+    if (!blueish(style.backgroundColor) && !blueish(style.backgroundImage)) return;
+    const rect = el.getBoundingClientRect();
+    if (rect.width < 20 || rect.width > 140 || Math.abs(rect.width - rect.height) > 28) return;
+    blueButtons.push({
+      tag: el.tagName.toLowerCase(),
+      text: String((el.innerText || '').trim()).slice(0, 40),
+      aria: el.getAttribute('aria-label') || '',
+      cls: String(el.className || '').slice(0, 120),
+      position: style.position,
+      radius: style.borderTopLeftRadius || style.borderRadius || '',
+      rect: [Math.round(rect.left), Math.round(rect.top), Math.round(rect.width), Math.round(rect.height)],
+    });
+  });
   return {
     url: String(location.href || ''),
     title: String(document.title || ''),
     saved_at: new Date().toISOString(),
     elements: items,
+    blue_buttons: blueButtons,
   };
 })()
 """

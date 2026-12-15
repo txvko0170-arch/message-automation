@@ -55,6 +55,7 @@ class PhoneListTab(QWidget):
         self._active: PhoneEntry | None = None
         self._registering = False
         self._failed = 0
+        self._delay_ms = REGISTER_GAP_MS
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(16, 14, 16, 14)
@@ -64,8 +65,8 @@ class PhoneListTab(QWidget):
             hint_label(
                 "شماره‌ها را با نام وارد کنید و در لیست پایین جمع کنید. وقتی «ثبت در روبیکا» را "
                 "بزنید، برنامه خودش سراغ صفحه روبیکا می‌رود، مداد و + را می‌زند، فرم "
-                "«افزودن مخاطب جدید» را پر می‌کند و «افزودن» را می‌زند. بین کلیک‌ها ۲ ثانیه "
-                "صبر می‌کند و این کار را برای همه شماره‌های ثبت‌نشده تکرار می‌کند."
+                "«افزودن مخاطب جدید» را پر می‌کند و «افزودن» را می‌زند. بین کلیک‌ها به اندازه "
+                "«تاخیر بین کلیک‌ها» صبر می‌کند (پیش‌فرض ۲ ثانیه) و این کار را برای همه شماره‌های ثبت‌نشده تکرار می‌کند."
             )
         )
 
@@ -98,11 +99,20 @@ class PhoneListTab(QWidget):
         self.stop_button.clicked.connect(self._stop_register)
         self.delete_button = make_button("حذف از لیست")
         self.delete_button.clicked.connect(self._delete_selected)
+        self.delay_spin = QSpinBox()
+        self.delay_spin.setRange(1, 60)
+        self.delay_spin.setValue(2)
+        self.delay_spin.setSuffix(" ثانیه")
+        self.delay_spin.setFixedWidth(130)
+        self.delay_spin.setToolTip("فاصله زمانی بین کلیک‌های خودکار در روبیکا")
         self.count_label = _status_label()
         actions.addWidget(self.register_button)
         actions.addWidget(self.register_selected_button)
         actions.addWidget(self.stop_button)
         actions.addWidget(self.delete_button)
+        actions.addSpacing(8)
+        actions.addWidget(QLabel("تاخیر بین کلیک‌ها:"))
+        actions.addWidget(self.delay_spin)
         actions.addStretch(1)
         actions.addWidget(self.count_label)
         layout.addLayout(actions)
@@ -150,7 +160,7 @@ class PhoneListTab(QWidget):
         self.register_selected_button.setEnabled(has_selection and not busy)
         self.register_button.setEnabled(not busy and bool(self.ctx.store.pending_phones()))
         self.stop_button.setEnabled(busy)
-        for widget in (self.name_input, self.phone_input):
+        for widget in (self.name_input, self.phone_input, self.delay_spin):
             widget.setEnabled(not busy)
 
     # ------------------------------------------------------------------ edits
@@ -194,6 +204,7 @@ class PhoneListTab(QWidget):
             return
         self._queue = list(entries)
         self._failed = 0
+        self._delay_ms = self.delay_spin.value() * 1000
         self._registering = True
         self._sync_buttons()
         self.view_browser.emit()
@@ -210,7 +221,10 @@ class PhoneListTab(QWidget):
             "info",
         )
         self.browser.add_contact(
-            self._active.name or self._active.phone, self._active.phone, self._on_registered
+            self._active.name or self._active.phone,
+            self._active.phone,
+            self._on_registered,
+            step_ms=self._delay_ms,
         )
 
     def _on_registered(self, ok: bool, detail: str) -> None:
@@ -227,7 +241,7 @@ class PhoneListTab(QWidget):
         self._active = None
         self.refresh()
         if self._registering and self._queue:
-            QTimer.singleShot(REGISTER_GAP_MS, self._next_register)
+            QTimer.singleShot(self._delay_ms, self._next_register)
         else:
             self._finish_register(ok and self._failed == 0)
 
