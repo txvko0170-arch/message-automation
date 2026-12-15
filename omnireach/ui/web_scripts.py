@@ -163,8 +163,13 @@ const norm = (value) => compact(value).toLowerCase();
 
 // Rubika buttons answer to pointer and mouse events, not only to click().
 const clickReal = (el) => {
-  try { el.scrollIntoView({block: 'center', inline: 'center'}); } catch (err) { /* ignore */ }
-  const rect = el.getBoundingClientRect();
+  let rect = el.getBoundingClientRect();
+  const inView = rect.top >= 0 && rect.left >= 0
+    && rect.bottom <= window.innerHeight && rect.right <= window.innerWidth;
+  if (!inView) {
+    try { el.scrollIntoView({block: 'center', inline: 'center'}); } catch (err) { /* ignore */ }
+    rect = el.getBoundingClientRect();
+  }
   const x = rect.left + rect.width / 2;
   const y = rect.top + rect.height / 2;
   const base = {bubbles: true, cancelable: true, view: window,
@@ -207,26 +212,75 @@ const floating = (el) => {
   }
   return false;
 };
-const findFab = (skip) => {
+const inSkip = (el, skip) => {
+  if (!skip) return false;
+  for (const other of skip) {
+    if (other === el || other.contains(el) || el.contains(other)) return true;
+  }
+  return false;
+};
+const hasIcon = (el) => Boolean(el.querySelector('svg, img, i, [class*="icon"]'));
+// Blue contact avatars have initials in them (for example «و ب»); the real
+// floating buttons have an icon and no text.  Score the candidates so the
+// button wins over the avatars.
+const fabScore = (el) => {
+  const rect = el.getBoundingClientRect();
+  const style = getComputedStyle(el);
+  const txt = compact(textOf(el));
+  const icon = hasIcon(el);
+  let score = 0;
+  if (floating(el)) score += 4;
+  if (style.cursor === 'pointer' || el.tagName === 'BUTTON' || el.tagName === 'A'
+      || el.getAttribute('role') === 'button') score += 1;
+  if (icon) score += 2;
+  if (!txt || txt === '+' || txt === '＋' || /افزودن|جدید|مخاطب|پیام/.test(txt)) score += 2;
+  if (txt && txt.length <= 4 && !icon) score -= 5;
+  if (rect.top > window.innerHeight * 0.65) score += 1;
+  return score;
+};
+const findIconButton = (skip) => {
   const nodes = [...document.querySelectorAll('button, [role="button"], a, div, span')];
   const hits = [];
   for (const el of nodes) {
-    if (!roundBlue(el)) continue;
-    if ([...el.children].some((child) => roundBlue(child))) continue;
-    if (skip) {
-      let used = false;
-      for (const other of skip) {
-        if (other === el || other.contains(el) || el.contains(other)) { used = true; break; }
-      }
-      if (used) continue;
-    }
+    if (!visible(el)) continue;
+    if (skip && inSkip(el, skip)) continue;
     const rect = el.getBoundingClientRect();
-    hits.push({el, top: rect.top, left: rect.left, float: floating(el)});
+    const w = rect.width, h = rect.height;
+    if (w < 28 || w > 100 || Math.abs(w - h) > 16) continue;
+    const style = getComputedStyle(el);
+    const radius = parseFloat(style.borderTopLeftRadius || style.borderRadius || '0');
+    if (!(radius >= Math.min(w, h) * 0.3 || radius >= 12)) continue;
+    if (!(floating(el) || rect.top > window.innerHeight * 0.6)) continue;
+    const txt = compact(textOf(el));
+    const icon = hasIcon(el);
+    const hint = (el.getAttribute('aria-label') || '') + ' ' + (el.getAttribute('title') || '')
+      + ' ' + String(el.className || '') + ' ' + txt;
+    if (!icon && !/\\+|plus|add|افزودن|جدید/.test(hint)) continue;
+    if (txt && txt.length > 4 && !/افزودن|جدید/.test(txt)) continue;
+    if (txt && txt.length <= 4 && !icon && !/\\+/.test(txt)) continue;
+    hits.push(el);
   }
   if (!hits.length) return null;
-  const pool = hits.some((item) => item.float) ? hits.filter((item) => item.float) : hits;
-  pool.sort((a, b) => (b.top - a.top) || (b.left - a.left));
-  return pool[0].el;
+  hits.sort((a, b) => (fabScore(b) - fabScore(a))
+    || (b.getBoundingClientRect().top - a.getBoundingClientRect().top));
+  return hits[0];
+};
+const findFab = (skip) => {
+  const nodes = [...document.querySelectorAll('button, [role="button"], a, div, span')];
+  const blue = [];
+  for (const el of nodes) {
+    if (!roundBlue(el)) continue;
+    if ([...el.children].some((child) => roundBlue(child))) continue;
+    if (inSkip(el, skip)) continue;
+    blue.push(el);
+  }
+  blue.sort((a, b) => (fabScore(b) - fabScore(a))
+    || (b.getBoundingClientRect().top - a.getBoundingClientRect().top));
+  const chosen = blue.length ? blue[0] : null;
+  if (chosen && fabScore(chosen) >= 0) return chosen;
+  const icon = findIconButton(skip);
+  if (icon) return icon;
+  return chosen;
 };
 const findTextAction = (words) => {
   const wanted = words.map(norm);
