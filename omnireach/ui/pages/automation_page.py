@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtCore import Qt, QTimer, QStringListModel, Signal
 from PySide6.QtWidgets import (
     QComboBox,
+    QCompleter,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -259,6 +260,7 @@ class CategoriesTab(QWidget):
     def __init__(self, ctx: AppContext, parent: QWidget | None = None):
         super().__init__(parent)
         self.ctx = ctx
+        self._contact_map: dict[str, PhoneEntry] = {}
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(16, 14, 16, 14)
@@ -298,7 +300,16 @@ class CategoriesTab(QWidget):
         row3 = QHBoxLayout()
         row3.setSpacing(8)
         self.value_input = QLineEdit()
-        self.value_input.setPlaceholderText("شماره، آیدی یا نام")
+        self.value_input.setPlaceholderText("شماره، آیدی یا نام (از لیست کشویی انتخاب کنید)")
+        self.value_input.setClearButtonEnabled(True)
+        self._completer_model = QStringListModel(self)
+        self.completer = QCompleter(self._completer_model, self)
+        self.completer.setCaseSensitivity(Qt.CaseInsensitive)
+        self.completer.setFilterMode(Qt.MatchContains)
+        self.completer.setCompletionMode(QCompleter.PopupCompletion)
+        self.completer.setMaxVisibleItems(12)
+        self.completer.activated.connect(self._on_contact_picked)
+        self.value_input.setCompleter(self.completer)
         self.label_input = QLineEdit()
         self.label_input.setPlaceholderText("برچسب (اختیاری)")
         add_button = make_button("افزودن عضو")
@@ -327,6 +338,35 @@ class CategoriesTab(QWidget):
 
         self.refresh()
 
+    # ----------------------------------------------------------- suggestions
+    def refresh_contacts(self) -> None:
+        """Fill the drop-down under the value box with the saved contacts."""
+        entries = self.ctx.store.phones()
+        items: list[str] = []
+        mapping: dict[str, PhoneEntry] = {}
+        for entry in entries:
+            name = entry.name.strip()
+            if not name:
+                continue
+            text = f"{name} — {entry.phone}"
+            items.append(text)
+            mapping[text] = entry
+        self._contact_map = mapping
+        self._completer_model.setStringList(items)
+        self.completer.setCompletionPrefix(self.value_input.text())
+
+    def _on_contact_picked(self, value: object = None) -> None:
+        if hasattr(value, "data"):  # a QModelIndex from a different signal overload
+            value = value.data()
+        text = str(value or "")
+        entry = self._contact_map.get(text)
+        if entry is None:
+            return
+        self.value_input.setText(entry.phone)
+        if not self.label_input.text().strip():
+            self.label_input.setText(entry.name.strip())
+        self.status.setText("")
+
     # ------------------------------------------------------------------ state
     def current_category(self) -> Category | None:
         category_id = self.category_combo.currentData()
@@ -335,6 +375,7 @@ class CategoriesTab(QWidget):
         return self.ctx.store.category(str(category_id))
 
     def refresh(self) -> None:
+        self.refresh_contacts()
         categories = self.ctx.store.categories()
         selected = self.category_combo.currentData()
         self.category_combo.blockSignals(True)
