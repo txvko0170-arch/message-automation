@@ -304,7 +304,7 @@ for (let attempt = 0; attempt < 5 && !dlg; attempt += 1) {
   let target = null;
   let kind = '';
   if (last && last.isConnected && visible(last)) {
-    const menu = findTextAction(['مخاطب جدید', 'افزودن مخاطب', 'new contact']);
+    const menu = findTextAction(['پیام جدید', 'مخاطب جدید', 'افزودن مخاطب', 'new message', 'new contact']);
     if (menu && !clicked.has(menu)) {
       target = menu;
       kind = 'گزینه «مخاطب جدید»';
@@ -316,7 +316,7 @@ for (let attempt = 0; attempt < 5 && !dlg; attempt += 1) {
       break;
     }
   } else {
-    const menu = findTextAction(['مخاطب جدید', 'افزودن مخاطب', 'new contact']);
+    const menu = findTextAction(['پیام جدید', 'مخاطب جدید', 'افزودن مخاطب', 'new message', 'new contact']);
     if (menu && !clicked.has(menu)) {
       target = menu;
       kind = 'گزینه «مخاطب جدید»';
