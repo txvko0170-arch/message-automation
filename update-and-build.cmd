@@ -24,6 +24,17 @@ echo [3/4] Install dependencies...
 if errorlevel 1 goto failed
 
 echo [4/4] Build the Windows app...
+taskkill /IM OmniReach.exe /F >nul 2>nul
+timeout /t 2 /nobreak >nul
+if exist "dist\OmniReach" (
+  rmdir /s /q "dist\OmniReach" >nul 2>nul
+  if exist "dist\OmniReach" (
+    echo.
+    echo The old build folder is in use: dist\OmniReach
+    echo Close OmniReach.exe, then run this file again.
+    goto failed
+  )
+)
 "%PY%" -m PyInstaller --noconfirm --clean OmniReach.spec
 if errorlevel 1 goto failed
 
