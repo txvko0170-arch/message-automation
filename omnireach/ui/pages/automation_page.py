@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from PySide6.QtCore import Qt, QTimer, QStringListModel, Signal
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
     QCompleter,
+    QFileDialog,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -21,6 +24,7 @@ from PySide6.QtWidgets import (
 )
 
 from ...core.automation import KINDS, Category, PhoneEntry
+from ...core.excel import TEMPLATE_FILENAME, make_template, read_contacts
 from ...core.workflow import ACTION_LABELS, CLICK_ACTIONS, WorkflowStep
 from ..broadcast import MIN_DELAY, BroadcastRunner
 from ..context import AppContext
@@ -49,6 +53,7 @@ class PhoneListTab(QWidget):
 
     view_browser = Signal()  # ask the page to show the Rubika browser
     open_workflow = Signal()  # ask the page to show the workflow tab
+    contacts_imported = Signal()  # Excel rows went to the list and categories
 
     def __init__(self, ctx: AppContext, browser: RubikaBrowser, parent: QWidget | None = None):
         super().__init__(parent)
@@ -88,6 +93,35 @@ class PhoneListTab(QWidget):
         row.addWidget(add_button)
         form.body.addLayout(row)
         layout.addWidget(form)
+
+        excel = Card("ورود از فایل اکسل")
+        excel_row = QHBoxLayout()
+        excel_row.setSpacing(8)
+        self.excel_button = make_button(
+            "بارگذاری فایل اکسل",
+            "primary",
+            "فایل اکسل با ستون‌های «نام»، «نام خانوادگی»، «دسته‌بندی» و «شماره تلفن یا آیدی» را "
+            "انتخاب کنید تا شماره‌ها به لیست و هم شماره‌ها هم آیدی‌ها به دسته‌بندی اضافه شوند.",
+        )
+        self.excel_button.clicked.connect(self._import_excel)
+        self.template_button = make_button(
+            "دریافت فایل نمونه اکسل",
+            tooltip="فایل اکسل خالی با سرستون‌های آماده را ذخیره کنید",
+        )
+        self.template_button.clicked.connect(self._save_template)
+        excel_row.addWidget(self.excel_button)
+        excel_row.addWidget(self.template_button)
+        excel_row.addStretch(1)
+        excel.body.addLayout(excel_row)
+        excel.body.addWidget(
+            hint_label(
+                "ستون‌های فایل: «نام»، «نام خانوادگی»، «دسته‌بندی»، «شماره تلفن یا آیدی». "
+                "شماره‌ها به لیست شماره‌ها اضافه می‌شوند. شماره‌ها و آیدی‌ها در دسته‌بندیِ "
+                "نوشته‌شده قرار می‌گیرند و دسته جدید خودکار ساخته می‌شود. برای آیدی، ستون "
+                "دسته‌بندی را پر کنید. موردهای تکراری دوباره اضافه نمی‌شوند."
+            )
+        )
+        layout.addWidget(excel)
 
         self.table = make_table(["نام", "شماره", "وضعیت در روبیکا"], stretch_column=0)
         self.table.itemSelectionChanged.connect(self._on_selection)
@@ -170,7 +204,13 @@ class PhoneListTab(QWidget):
         self.register_selected_button.setEnabled(has_selection and not busy)
         self.register_button.setEnabled(not busy and bool(self.ctx.store.pending_phones()))
         self.stop_button.setEnabled(busy)
-        for widget in (self.name_input, self.phone_input, self.delay_spin):
+        for widget in (
+            self.name_input,
+            self.phone_input,
+            self.delay_spin,
+            self.excel_button,
+            self.template_button,
+        ):
             widget.setEnabled(not busy)
 
     # ------------------------------------------------------------------ edits
@@ -191,6 +231,82 @@ class PhoneListTab(QWidget):
         if entry_id and self.ctx.store.delete_phone(entry_id):
             _set_status(self.status, "شماره از لیست حذف شد.", "muted")
             self.refresh()
+
+    # ------------------------------------------------------------------ excel
+    def _save_template(self) -> None:
+        default = Path.home() / TEMPLATE_FILENAME
+        path, _ = QFileDialog.getSaveFileName(
+            self, "ذخیره فایل نمونه اکسل", str(default), "فایل اکسل (*.xlsx)"
+        )
+        if not path:
+            return
+        if not path.lower().endswith(".xlsx"):
+            path += ".xlsx"
+        try:
+            target = make_template(path)
+        except (ValueError, OSError) as exc:
+            _set_status(self.status, f"فایل نمونه ذخیره نشد: {exc}", "danger")
+            return
+        _set_status(self.status, f"فایل نمونه ذخیره شد: {target}", "success")
+        self.ctx.log.log("INFO", "فایل نمونه اکسل ذخیره شد", path=str(target))
+
+    def _import_excel(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(
+            self, "بارگذاری فایل اکسل", str(Path.home()), "فایل اکسل (*.xlsx *.xlsm)"
+        )
+        if not path:
+            return
+        try:
+            rows = read_contacts(path)
+        except ValueError as exc:
+            _set_status(self.status, str(exc), "danger")
+            return
+        if not rows:
+            _set_status(
+                self.status,
+                "در فایل اکسل ردیف داده‌ای پیدا نشد. سرستون‌ها را نگه دارید و ردیف‌ها را از زیر آن پر کنید.",
+                "danger",
+            )
+            return
+        result = self.ctx.store.import_contacts(
+            [
+                {
+                    "name": row.full_name,
+                    "category": row.category,
+                    "contact": row.contact,
+                    "row": row.row,
+                }
+                for row in rows
+            ]
+        )
+        self.refresh()
+        self.contacts_imported.emit()
+        self.ctx.log.log(
+            "INFO",
+            "فایل اکسل بارگذاری شد",
+            phones=result["phones_added"],
+            members=result["members_added"],
+            categories=result["categories_created"],
+            skipped=len(result["skipped"]),
+        )
+        parts = [f"{result['phones_added']} شماره به لیست اضافه شد"]
+        if result["phones_existing"]:
+            parts.append(f"{result['phones_existing']} شماره قبلاً در لیست بود")
+        parts.append(f"{result['members_added']} عضو به دسته‌ها اضافه شد")
+        if result["members_existing"]:
+            parts.append(f"{result['members_existing']} عضو قبلاً در دسته بود")
+        if result["categories_created"]:
+            parts.append(f"{result['categories_created']} دسته ساخته شد")
+        text = "، ".join(parts) + "."
+        skipped = result["skipped"]
+        if skipped:
+            first = skipped[0]
+            text += (
+                f" {len(skipped)} ردیف رد شد (مثلاً ردیف {first['row']}: {first['reason']})"
+            )
+            _set_status(self.status, text, "warning")
+        else:
+            _set_status(self.status, text, "success")
 
     # ------------------------------------------------------------- registering
     def _register_selected(self) -> None:
@@ -887,6 +1003,7 @@ class AutomationPage(QWidget):
         self.phone_tab = PhoneListTab(ctx, browser)
         self.phone_tab.view_browser.connect(self._show_browser)
         self.phone_tab.open_workflow.connect(self._show_workflow)
+        self.phone_tab.contacts_imported.connect(self._on_contacts_imported)
         self.category_tab = CategoriesTab(ctx)
         self.broadcast_tab = BroadcastTab(ctx, browser)
         self.workflow_tab = WorkflowTab(ctx)
@@ -913,6 +1030,10 @@ class AutomationPage(QWidget):
     def _show_workflow(self) -> None:
         self.tabs.setCurrentWidget(self.workflow_tab)
         self.workflow_tab.refresh()
+
+    def _on_contacts_imported(self) -> None:
+        self.category_tab.refresh()
+        self.broadcast_tab.refresh_categories()
 
     def shutdown(self) -> None:
         self.phone_tab._stop_register()  # noqa: SLF001 - stop the queue on close

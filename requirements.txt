@@ -1,6 +1,7 @@
 # Runtime dependencies for OmniReach (Rubika channel)
 PySide6>=6.10            # Desktop GUI (Qt) with the embedded Chromium view
 PySide6-WebEngine>=6.10  # Qt WebEngine Widgets: the Rubika page inside the window
+openpyxl>=3.1            # Read and write the contact Excel template (.xlsx)
 
 # Development / test dependencies
 pytest>=8

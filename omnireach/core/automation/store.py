@@ -176,6 +176,107 @@ class AutomationStore:
         self._store.data["phones"] = [entry.to_dict() for entry in entries]
         self._store.save()
 
+    def import_contacts(self, rows: list[dict[str, Any]]) -> dict[str, Any]:
+        """Import rows from the Excel template in one batch.
+
+        Each row has ``name``, ``category``, ``contact`` and ``row``.  Phone
+        numbers go to the number list; every contact (phone, id or name) goes
+        to its category when a category is given.  Missing categories are
+        created, and existing phones/members are not added again.
+        """
+        entries = self.phones()
+        known_phones = {entry.phone for entry in entries}
+        categories = self.categories()
+        by_title = {item.title: item for item in categories}
+        result: dict[str, Any] = {
+            "rows": len(rows),
+            "phones_added": 0,
+            "phones_existing": 0,
+            "members_added": 0,
+            "members_existing": 0,
+            "categories_created": 0,
+            "skipped": [],
+        }
+        phones_changed = False
+        categories_changed = False
+
+        def skip(row_no: int, reason: str) -> None:
+            result["skipped"].append({"row": row_no, "reason": reason})
+
+        for item in rows:
+            row_no = int(item.get("row") or 0)
+            contact = str(item.get("contact") or "").strip()
+            name = str(item.get("name") or "").strip()
+            category_title = str(item.get("category") or "").strip()
+            if not contact:
+                skip(row_no, "ستون «شماره تلفن یا آیدی» خالی است.")
+                continue
+            if category_title and len(category_title) < 2:
+                skip(row_no, "نام دسته باید حداقل دو حرف باشد.")
+                continue
+
+            def target_category() -> Category | None:
+                nonlocal categories_changed
+                if not category_title:
+                    return None
+                category = by_title.get(category_title)
+                if category is None:
+                    category = Category(title=category_title)
+                    categories.append(category)
+                    by_title[category_title] = category
+                    result["categories_created"] += 1
+                    categories_changed = True
+                return category
+
+            phone = normalize_phone(contact)
+            if phone:
+                if phone in known_phones:
+                    result["phones_existing"] += 1
+                else:
+                    entries.append(PhoneEntry(name=name, phone=phone))
+                    known_phones.add(phone)
+                    result["phones_added"] += 1
+                    phones_changed = True
+                if category_title:
+                    category = target_category()
+                    if category is not None:
+                        if any(member.value == phone for member in category.members):
+                            result["members_existing"] += 1
+                        else:
+                            category.members.append(
+                                CategoryMember(value=phone, label=name, kind="phone")
+                            )
+                            result["members_added"] += 1
+                            categories_changed = True
+                continue
+
+            # Not a phone number: a Rubika id or a name.  It can only go to a
+            # category, because the number list registers phone numbers.
+            if not category_title:
+                skip(row_no, "این مقدار شماره موبایل نیست (آیدی است) و دسته‌بندی هم ندارد.")
+                continue
+            category = target_category()
+            if category is None:
+                continue
+            if any(member.value == contact for member in category.members):
+                result["members_existing"] += 1
+            else:
+                category.members.append(
+                    CategoryMember(
+                        value=contact, label=name, kind=detect_kind(contact)
+                    )
+                )
+                result["members_added"] += 1
+                categories_changed = True
+
+        if phones_changed:
+            self._store.data["phones"] = [entry.to_dict() for entry in entries]
+        if categories_changed:
+            self._store.data["categories"] = [item.to_dict() for item in categories]
+        if phones_changed or categories_changed:
+            self._store.save()
+        return result
+
     # -------------------------------------------------------------- categories
     def categories(self) -> list[Category]:
         return [Category.from_dict(item) for item in self._store.data.get("categories", [])]
