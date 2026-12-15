@@ -82,7 +82,7 @@ class RubikaBrowser(QWidget):
         self.reload_button = make_button("بارگذاری مجدد")
         self.pick_button = make_button(
             "انتخاب المان (Select/Inspect)",
-            tooltip="روی این دکمه بزنید، بعد در صفحه روی دکمه یا المانی که می‌خواهید کلیک کنید. برنامه انتخابگر CSS آن را می‌سازد و در مرحله ورک‌فلو ذخیره می‌کند.",
+            tooltip="روی این دکمه بزنید. در صفحه با کلیک چپ عادی جابه‌جا شوید؛ بعد روی المانی که می‌خواهید کلیک راست کنید و اکشن را از منو انتخاب کنید. برنامه انتخابگر CSS و اکشن را در مرحله ورک‌فلو ذخیره می‌کند.",
         )
         self.pick_button.setCheckable(True)
         self.dump_button = make_button("ذخیره ساختار صفحه", tooltip="برای عیب‌یابی ابزارها")
@@ -369,7 +369,7 @@ class RubikaBrowser(QWidget):
     # ------------------------------------------------------------ pick element
     @property
     def picking(self) -> bool:
-        """True while Select/Inspect mode is waiting for a click in the page."""
+        """True while Select/Inspect mode is waiting for a right click in the page."""
         return self._pick is not None
 
     def _toggle_pick(self, _checked: bool = False) -> None:
@@ -387,7 +387,7 @@ class RubikaBrowser(QWidget):
         )
 
     def start_pick(self, timeout: float = 180.0) -> None:
-        """Let the user click one element of the page and read its CSS selector."""
+        """Let the user right-click one element of the page and choose its action."""
         if self._view is None:
             self.log.emit("مرورگر داخلی در دسترس نیست.")
             self.picking_changed.emit(False)

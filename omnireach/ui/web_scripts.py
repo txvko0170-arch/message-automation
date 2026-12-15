@@ -553,9 +553,11 @@ DUMP_JS = """
 """
 
 # Select/Inspect mode: the user moves the mouse over the page, the element under
-# the cursor gets an orange frame, and a click picks it.  The script builds a
-# CSS selector for the picked element and writes it on ``window.__omniPick``.
-# The Python side polls that value.  Esc cancels the mode.
+# the cursor gets an orange frame.  Left click works as usual, so the user can
+# navigate the page.  A right click on an element opens a menu with the actions
+# (click_fab / click_text / click_form_button).  Choosing one builds the CSS
+# selector for that element and writes it with the action on
+# ``window.__omniPick``.  The Python side polls that value.  Esc cancels the mode.
 PICK_INIT_JS = """
 (function () {
   if (window.__omniPickCleanup) {
@@ -563,7 +565,7 @@ PICK_INIT_JS = """
   }
   const host = document.body || document.documentElement;
   if (!host) return {ok: false, detail: 'صفحه آماده نیست.'};
-  window.__omniPick = {done: false, cancelled: false, selector: '', text: '', tag: '', detail: ''};
+  window.__omniPick = {done: false, cancelled: false, selector: '', text: '', tag: '', action: '', detail: ''};
   window.__omniPicking = true;
   const textOf = (el) => String((el && (el.innerText || el.textContent)) || '')
     .replace(/\\s+/g, ' ').trim();
@@ -601,16 +603,28 @@ PICK_INIT_JS = """
   box.style.cssText = 'position:fixed;left:0;top:0;width:0;height:0;z-index:2147483646;'
     + 'border:2px solid #ff8a00;background:rgba(255,138,0,0.18);border-radius:4px;'
     + 'box-sizing:border-box;pointer-events:none;display:none;';
+  const style = document.createElement('style');
+  style.setAttribute('data-omni-pick', '1');
+  style.textContent = '[data-omni-pick-menu] .omni-pick-item:hover{background:rgba(255,138,0,0.22);}';
   const tip = document.createElement('div');
   tip.setAttribute('data-omni-pick', '1');
-  tip.textContent = 'روی دکمه یا المان مورد نظر کلیک کنید — Esc برای لغو';
+  tip.textContent = 'کلیک چپ عادی است — کلیک راست روی المان = انتخاب اکشن — Esc برای لغو';
   tip.style.cssText = 'position:fixed;top:10px;left:50%;transform:translateX(-50%);'
     + 'z-index:2147483647;background:#1f2937;color:#ffffff;padding:8px 16px;'
     + 'border-radius:8px;font:13px Tahoma,sans-serif;direction:rtl;pointer-events:none;'
+    + 'max-width:92vw;text-align:center;'
     + 'box-shadow:0 2px 12px rgba(0,0,0,0.4);';
+  host.appendChild(style);
   host.appendChild(box);
   host.appendChild(tip);
+  const ACTIONS = [
+    {action: 'click_fab', label: 'کلیک روی دکمه یا آیکون', hint: 'مثل دکمه مداد یا +'},
+    {action: 'click_text', label: 'کلیک روی متن یا گزینه منو', hint: 'مثل «پیام جدید»'},
+    {action: 'click_form_button', label: 'کلیک روی دکمه فرم', hint: 'مثل دکمه «افزودن»'},
+  ];
   let current = null;
+  let menu = null;
+  let menuTarget = null;
   const pickable = (target) => {
     if (!target || target.nodeType !== 1) return null;
     if (target === document.body || target === document.documentElement) return null;
@@ -619,20 +633,7 @@ PICK_INIT_JS = """
     if (rect.width < 2 || rect.height < 2) return null;
     return target;
   };
-  const cleanup = () => {
-    document.removeEventListener('mousemove', onMove, true);
-    document.removeEventListener('click', onClick, true);
-    document.removeEventListener('keydown', onKey, true);
-    try { box.remove(); } catch (err) { /* ignore */ }
-    try { tip.remove(); } catch (err) { /* ignore */ }
-    window.__omniPickCleanup = null;
-    window.__omniPicking = false;
-  };
-  const onMove = (event) => {
-    const el = pickable(event.target);
-    if (el === current) return;
-    current = el;
-    if (!el) { box.style.display = 'none'; return; }
+  const placeBox = (el) => {
     const rect = el.getBoundingClientRect();
     box.style.display = 'block';
     box.style.left = Math.round(rect.left) + 'px';
@@ -640,27 +641,148 @@ PICK_INIT_JS = """
     box.style.width = Math.round(rect.width) + 'px';
     box.style.height = Math.round(rect.height) + 'px';
   };
-  const onClick = (event) => {
+  const closeMenu = () => {
+    if (menu) {
+      try { menu.remove(); } catch (err) { /* ignore */ }
+      menu = null;
+    }
+    menuTarget = null;
+  };
+  const cleanup = () => {
+    document.removeEventListener('mousemove', onMove, true);
+    document.removeEventListener('contextmenu', onContext, true);
+    document.removeEventListener('click', onClick, true);
+    document.removeEventListener('mousedown', onDown, true);
+    document.removeEventListener('keydown', onKey, true);
+    closeMenu();
+    try { box.remove(); } catch (err) { /* ignore */ }
+    try { tip.remove(); } catch (err) { /* ignore */ }
+    try { style.remove(); } catch (err) { /* ignore */ }
+    window.__omniPickCleanup = null;
+    window.__omniPicking = false;
+  };
+  const finish = (el, action) => {
+    const selector = selectorOf(el);
+    const text = textOf(el).slice(0, 60);
+    const tag = el.tagName.toLowerCase();
+    cleanup();
+    window.__omniPick = {done: true, cancelled: false, selector: selector, text: text, tag: tag, action: action, detail: ''};
+  };
+  const openMenu = (el, x, y) => {
+    closeMenu();
+    menuTarget = el;
+    current = el;
+    placeBox(el);
+    menu = document.createElement('div');
+    menu.setAttribute('data-omni-pick', '1');
+    menu.setAttribute('data-omni-pick-menu', '1');
+    menu.style.cssText = 'position:fixed;left:0;top:0;z-index:2147483647;background:#111827;color:#ffffff;'
+      + 'border:1px solid #374151;border-radius:10px;padding:6px;min-width:250px;max-width:340px;'
+      + 'font:13px Tahoma,sans-serif;direction:rtl;text-align:right;'
+      + 'box-shadow:0 8px 28px rgba(0,0,0,0.45);';
+    const title = document.createElement('div');
+    const label = textOf(el).slice(0, 40);
+    title.textContent = 'المان: ' + el.tagName.toLowerCase() + (label ? ' — «' + label + '»' : '');
+    title.style.cssText = 'padding:6px 8px;color:#9ca3af;font-size:12px;'
+      + 'border-bottom:1px solid #374151;margin-bottom:4px;'
+      + 'white-space:nowrap;overflow:hidden;text-overflow:ellipsis;';
+    menu.appendChild(title);
+    const section = document.createElement('div');
+    section.textContent = 'اکشن این المان را انتخاب کنید:';
+    section.style.cssText = 'padding:4px 8px;color:#fbbf24;font-size:12px;';
+    menu.appendChild(section);
+    ACTIONS.forEach((item) => {
+      const row = document.createElement('div');
+      row.className = 'omni-pick-item';
+      row.setAttribute('data-omni-pick-action', item.action);
+      row.style.cssText = 'padding:7px 8px;border-radius:6px;cursor:pointer;';
+      const main = document.createElement('div');
+      main.textContent = item.label;
+      const sub = document.createElement('div');
+      sub.textContent = item.hint;
+      sub.style.cssText = 'font-size:11px;color:#9ca3af;margin-top:2px;';
+      row.appendChild(main);
+      row.appendChild(sub);
+      menu.appendChild(row);
+    });
+    const sep = document.createElement('div');
+    sep.style.cssText = 'border-top:1px solid #374151;margin:4px 0;';
+    menu.appendChild(sep);
+    const cancel = document.createElement('div');
+    cancel.className = 'omni-pick-item';
+    cancel.setAttribute('data-omni-pick-cancel', '1');
+    cancel.textContent = 'لغو انتخاب المان (Esc)';
+    cancel.style.cssText = 'padding:7px 8px;border-radius:6px;cursor:pointer;color:#fca5a5;';
+    menu.appendChild(cancel);
+    host.appendChild(menu);
+    const rect = menu.getBoundingClientRect();
+    let left = x;
+    let top = y;
+    if (left + rect.width > window.innerWidth - 8) left = window.innerWidth - rect.width - 8;
+    if (left < 8) left = 8;
+    if (top + rect.height > window.innerHeight - 8) top = y - rect.height;
+    if (top < 8) top = 8;
+    menu.style.left = Math.round(left) + 'px';
+    menu.style.top = Math.round(top) + 'px';
+  };
+  const onMove = (event) => {
+    if (menu) return;
+    const el = pickable(event.target);
+    if (el === current) return;
+    current = el;
+    if (!el) { box.style.display = 'none'; return; }
+    placeBox(el);
+  };
+  const onContext = (event) => {
     const el = pickable(event.target);
     if (!el) return;
     event.preventDefault();
     event.stopPropagation();
     if (event.stopImmediatePropagation) event.stopImmediatePropagation();
-    const selector = selectorOf(el);
-    const text = textOf(el).slice(0, 60);
-    const tag = el.tagName.toLowerCase();
-    cleanup();
-    window.__omniPick = {done: true, cancelled: false, selector: selector, text: text, tag: tag, detail: ''};
+    openMenu(el, event.clientX, event.clientY);
+  };
+  const onDown = (event) => {
+    const target = event.target;
+    if (menu && target && target.closest && target.closest('[data-omni-pick-menu]')) {
+      event.preventDefault();
+      event.stopPropagation();
+    }
+  };
+  // Left click stays normal: the page works as usual.  Only clicks on the
+  // right-click menu are handled here.
+  const onClick = (event) => {
+    const target = event.target;
+    const inMenu = menu && target && target.closest && target.closest('[data-omni-pick-menu]');
+    if (inMenu) {
+      event.preventDefault();
+      event.stopPropagation();
+      if (event.stopImmediatePropagation) event.stopImmediatePropagation();
+      const pickedEl = menuTarget;
+      if (target.closest('[data-omni-pick-cancel]')) {
+        cleanup();
+        window.__omniPick = {done: true, cancelled: true, selector: '', text: '', tag: '', action: '', detail: ''};
+        return;
+      }
+      const item = target.closest('[data-omni-pick-action]');
+      if (item && pickedEl) finish(pickedEl, item.getAttribute('data-omni-pick-action') || '');
+      return;
+    }
+    if (menu) closeMenu();
+    current = null;
+    box.style.display = 'none';
   };
   const onKey = (event) => {
     if (event.key !== 'Escape') return;
     event.preventDefault();
+    if (menu) { closeMenu(); return; }
     cleanup();
-    window.__omniPick = {done: true, cancelled: true, selector: '', text: '', tag: '', detail: ''};
+    window.__omniPick = {done: true, cancelled: true, selector: '', text: '', tag: '', action: '', detail: ''};
   };
   window.__omniPickCleanup = cleanup;
   document.addEventListener('mousemove', onMove, true);
+  document.addEventListener('contextmenu', onContext, true);
   document.addEventListener('click', onClick, true);
+  document.addEventListener('mousedown', onDown, true);
   document.addEventListener('keydown', onKey, true);
   return {ok: true};
 })()

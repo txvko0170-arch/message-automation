@@ -21,7 +21,7 @@ from PySide6.QtWidgets import (
 )
 
 from ...core.automation import KINDS, Category, PhoneEntry
-from ...core.workflow import WorkflowStep
+from ...core.workflow import ACTION_LABELS, CLICK_ACTIONS, WorkflowStep
 from ..broadcast import MIN_DELAY, BroadcastRunner
 from ..context import AppContext
 from ..rubika_browser import RubikaBrowser
@@ -641,8 +641,9 @@ class WorkflowTab(QWidget):
                 "کلیک کنید تا در کادر پایین ببینید و اصلاحش کنید. اگر مرحله‌ای در روبیکا عوض شد "
                 "(مثلاً متن منو یا متن دکمه)، همان را اینجا تغییر دهید یا مرحله را غیرفعال کنید. "
                 "اگر نمی‌دانید انتخابگر CSS چیست، مرحله را انتخاب کنید و دکمه «انتخاب المان از "
-                "صفحه» را بزنید؛ برنامه به صفحه روبیکا می‌رود، شما روی همان دکمه‌ای که باید زده "
-                "شود کلیک می‌کنید و انتخابگر آن خودکار در همین مرحله ذخیره می‌شود. "
+                "صفحه» را بزنید؛ برنامه به صفحه روبیکا می‌رود. در صفحه با کلیک چپ عادی جابه‌جا "
+                "شوید و روی همان المانی که باید زده شود کلیک راست کنید؛ از منو اکشن آن را انتخاب "
+                "کنید تا انتخابگر و اکشن خودکار در همین مرحله ذخیره شود. "
                 "کلیک‌ها با موس واقعی در برنامه انجام می‌شوند و حلقه نارنجی جای کلیک را نشان می‌دهد."
             )
         )
@@ -681,8 +682,8 @@ class WorkflowTab(QWidget):
         self.pick_button = make_button(
             "انتخاب المان از صفحه (Select / Inspect)",
             "primary",
-            "به صفحه روبیکا می‌رویم. روی این دکمه بزنید، بعد در صفحه روی دکمه یا المان مورد نظر "
-            "کلیک کنید تا انتخابگر آن در همین مرحله ذخیره شود.",
+            "به صفحه روبیکا می‌رویم. در صفحه با کلیک چپ عادی جابه‌جا شوید، روی المان مورد نظر "
+            "کلیک راست کنید و اکشن را از منو انتخاب کنید تا انتخابگر و اکشن در همین مرحله ذخیره شود.",
         )
         self.pick_button.clicked.connect(self._start_pick)
         pick_row.addWidget(self.selector_input, 1)
@@ -752,7 +753,11 @@ class WorkflowTab(QWidget):
             self._set_editor_enabled(False)
             return
         self.editor_title.setText(step.title)
-        self.editor_hint.setText(step.hint)
+        hint = step.hint
+        action_label = ACTION_LABELS.get(step.action)
+        if action_label and step.action != "fill_form":
+            hint = (hint + "\n" if hint else "") + f"اکشن فعلی: {action_label}"
+        self.editor_hint.setText(hint)
         self.value_input.setText(step.value)
         self.selector_input.setText(step.selector)
         self.enabled_check.setChecked(step.enabled)
@@ -804,26 +809,33 @@ class WorkflowTab(QWidget):
             return
         _set_status(
             self.status,
-            "به صفحه روبیکا می‌رویم. روی دکمه مورد نظر در صفحه کلیک کنید (Esc = لغو).",
+            "به صفحه روبیکا می‌رویم. با کلیک چپ عادی در صفحه جابه‌جا شوید، روی المان مورد نظر "
+            "کلیک راست کنید و اکشن را از منو انتخاب کنید (Esc = لغو).",
             "info",
         )
         self.pick_requested.emit(step.id)
 
-    def apply_pick(self, step_id: str, selector: str) -> None:
-        """Save the selector that the user picked from the Rubika page."""
+    def apply_pick(self, step_id: str, selector: str, action: str = "") -> None:
+        """Save the selector and action that the user picked from the Rubika page."""
         self.refresh()
         self._select_step(step_id)
         step = self._find_step(step_id)
         if step is None:
             return
         step.selector = selector
+        if action in CLICK_ACTIONS:
+            step.action = action
         self.ctx.workflow.save(self._steps)
         self.refresh()
         self._select_step(step_id)
         self._load_editor(step_id)
+        step = self._find_step(step_id)
+        title = step.title if step else ""
+        action_label = ACTION_LABELS.get(action or (step.action if step else ""), "")
+        action_text = f" با اکشن «{action_label}»" if action_label else ""
         _set_status(
             self.status,
-            f"انتخابگر «{selector}» برای مرحله «{step.title}» ذخیره شد؛ از این به بعد همان المان کلیک می‌شود.",
+            f"انتخابگر «{selector}»{action_text} برای مرحله «{title}» ذخیره شد؛ از این به بعد همان المان کلیک می‌شود.",
             "success",
         )
 

@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (
 )
 
 from ...core.phone import normalize_phone
+from ...core.workflow import ACTION_LABELS
 from ..context import AppContext
 from ..rubika_browser import RubikaBrowser
 from ..theme import COLORS
@@ -173,12 +174,13 @@ class RubikaPage(QWidget):
         self._pick_step_id = None
         result = data or {}
         selector = str(result.get("selector") or "").strip()
+        action = str(result.get("action") or "").strip()
         detail = str(result.get("detail") or "").strip()
         if step_id:
             self.open_automation()
             self.automation.tabs.setCurrentWidget(self.automation.workflow_tab)
             if selector:
-                self.automation.workflow_tab.apply_pick(step_id, selector)
+                self.automation.workflow_tab.apply_pick(step_id, selector, action)
             else:
                 self.automation.workflow_tab.pick_cancelled(
                     step_id, detail or "انتخاب المان لغو شد."
@@ -186,8 +188,14 @@ class RubikaPage(QWidget):
             return
         if selector:
             QApplication.clipboard().setText(selector)
-            self.ctx.log.log("INFO", "انتخابگر CSS از صفحه گرفته شد", selector=selector)
-            self.page_label.setText(f"انتخابگر CSS (در کلیپ‌بورد کپی شد): {selector}")
+            label = ACTION_LABELS.get(action, action)
+            self.ctx.log.log(
+                "INFO", "انتخابگر CSS از صفحه گرفته شد", selector=selector, action=action
+            )
+            text = f"انتخابگر CSS (در کلیپ‌بورد کپی شد): {selector}"
+            if label:
+                text += f" — اکشن: {label}"
+            self.page_label.setText(text)
 
     # ------------------------------------------------------------------ status
     def probe(self) -> None:
