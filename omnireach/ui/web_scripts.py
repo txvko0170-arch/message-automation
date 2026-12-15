@@ -161,6 +161,21 @@ const compact = (value) => String(value == null ? '' : value)
   .replace(/[\\s\\u200c\\u200d\\u200e\\u200f]+/g, '');
 const norm = (value) => compact(value).toLowerCase();
 
+// Show an orange ring for a moment where the click happens.
+const markClick = (x, y) => {
+  try {
+    const dot = document.createElement('div');
+    dot.setAttribute('data-omni-click', '1');
+    dot.style.cssText = 'position:fixed;left:' + (x - 20) + 'px;top:' + (y - 20) + 'px;'
+      + 'width:40px;height:40px;border-radius:50%;border:3px solid #ff8a00;'
+      + 'background:rgba(255,138,0,0.28);box-sizing:border-box;z-index:2147483647;'
+      + 'pointer-events:none;transition:opacity 0.45s ease;opacity:1;';
+    (document.body || document.documentElement).appendChild(dot);
+    setTimeout(() => { dot.style.opacity = '0'; }, 400);
+    setTimeout(() => { try { dot.remove(); } catch (err) { /* ignore */ } }, 1000);
+  } catch (err) { /* ignore */ }
+};
+
 // Rubika buttons answer to pointer and mouse events, not only to click().
 const clickReal = (el) => {
   let rect = el.getBoundingClientRect();
@@ -172,6 +187,7 @@ const clickReal = (el) => {
   }
   const x = rect.left + rect.width / 2;
   const y = rect.top + rect.height / 2;
+  markClick(x, y);
   const base = {bubbles: true, cancelable: true, view: window,
     clientX: x, clientY: y, button: 0};
   const pointer = (type, buttons) => {
