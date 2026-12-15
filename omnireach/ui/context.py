@@ -9,6 +9,7 @@ from PySide6.QtCore import QObject
 from ..core.automation import AutomationStore
 from ..core.logs import LogService
 from ..core.storage import JsonStore, default_data_dir
+from ..core.workflow import WorkflowStore
 
 
 class AppContext(QObject):
@@ -21,6 +22,7 @@ class AppContext(QObject):
 
         self.log = LogService(self.data_dir / "logs.jsonl")
         self.store = AutomationStore(self.data_dir / "automation.json")
+        self.workflow = WorkflowStore(self.data_dir / "workflow.json")
         self.account_store = JsonStore(
             self.data_dir / "account.json", lambda: {"phone": "", "title": ""}
         )

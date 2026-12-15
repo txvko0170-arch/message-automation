@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from PySide6.QtCore import Qt, QTimer, QStringListModel, Signal
 from PySide6.QtWidgets import (
+    QCheckBox,
     QComboBox,
     QCompleter,
     QHBoxLayout,
@@ -20,6 +21,7 @@ from PySide6.QtWidgets import (
 )
 
 from ...core.automation import KINDS, Category, PhoneEntry
+from ...core.workflow import WorkflowStep
 from ..broadcast import MIN_DELAY, BroadcastRunner
 from ..context import AppContext
 from ..rubika_browser import RubikaBrowser
@@ -226,6 +228,7 @@ class PhoneListTab(QWidget):
             self._active.phone,
             self._on_registered,
             step_ms=self._delay_ms,
+            steps=self.ctx.workflow.as_dicts(),
         )
 
     def _on_registered(self, ok: bool, detail: str) -> None:
@@ -611,8 +614,152 @@ class BroadcastTab(QWidget):
             _set_status(self.progress_label, "ارسال متوقف شد.", "warning")
 
 
+class WorkflowTab(QWidget):
+    """Shows the contact registration steps and lets the user edit each one."""
+
+    def __init__(self, ctx: AppContext, parent: QWidget | None = None):
+        super().__init__(parent)
+        self.ctx = ctx
+        self._steps: list[WorkflowStep] = []
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(16, 14, 16, 14)
+        layout.setSpacing(12)
+
+        layout.addWidget(
+            hint_label(
+                "این مراحل هنگام «ثبت در روبیکا» به ترتیب انجام می‌شوند. روی هر مرحله در جدول "
+                "کلیک کنید تا در کادر پایین ببینید و اصلاحش کنید. اگر مرحله‌ای در روبیکا عوض شد "
+                "(مثلاً متن منو یا متن دکمه)، همان را اینجا تغییر دهید یا مرحله را غیرفعال کنید. "
+                "کلیک‌ها با موس واقعی در برنامه انجام می‌شوند و حلقه نارنجی جای کلیک را نشان می‌دهد."
+            )
+        )
+
+        self.table = make_table(
+            ["مرحله", "مقدار (انتخابگر CSS یا متن دکمه)", "فعال"], stretch_column=1
+        )
+        self.table.itemSelectionChanged.connect(self._on_select)
+        layout.addWidget(self.table, 1)
+
+        card = Card("ویرایش مرحله انتخاب‌شده")
+        self.editor_title = QLabel("روی یک مرحله در جدول بالا کلیک کنید.")
+        self.editor_title.setWordWrap(True)
+        card.body.addWidget(self.editor_title)
+        self.editor_hint = hint_label("")
+        card.body.addWidget(self.editor_hint)
+
+        row = QHBoxLayout()
+        row.setSpacing(8)
+        row.addWidget(QLabel("مقدار:"))
+        self.value_input = QLineEdit()
+        self.value_input.setPlaceholderText("مثلاً: پیام جدید یا یک انتخابگر CSS مثل button.fab")
+        row.addWidget(self.value_input, 1)
+        self.enabled_check = QCheckBox("این مرحله انجام شود")
+        row.addWidget(self.enabled_check)
+        card.body.addLayout(row)
+
+        actions = QHBoxLayout()
+        actions.setSpacing(8)
+        self.save_button = make_button("ذخیره تغییرات", "primary")
+        self.save_button.clicked.connect(self._save_selected)
+        self.reset_button = make_button("بازگشت به پیش‌فرض", "ghost")
+        self.reset_button.clicked.connect(self._reset)
+        self.status = _status_label()
+        actions.addWidget(self.save_button)
+        actions.addWidget(self.reset_button)
+        actions.addStretch(1)
+        actions.addWidget(self.status)
+        card.body.addLayout(actions)
+        layout.addWidget(card)
+
+        self._set_editor_enabled(False)
+        self.refresh()
+
+    # ------------------------------------------------------------------ table
+    def refresh(self) -> None:
+        selected = self._selected_id()
+        self._steps = self.ctx.workflow.steps()
+        self.table.blockSignals(True)
+        self.table.setRowCount(len(self._steps))
+        for row, step in enumerate(self._steps):
+            values = [step.title, step.value or "— (خودکار)", "بله" if step.enabled else "خیر"]
+            for column, text in enumerate(values):
+                item = QTableWidgetItem(text)
+                item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
+                if column == 0:
+                    item.setData(Qt.UserRole, step.id)
+                self.table.setItem(row, column, item)
+            if selected and step.id == selected:
+                self.table.selectRow(row)
+        self.table.blockSignals(False)
+        if selected:
+            self._load_editor(selected)
+        else:
+            self._set_editor_enabled(False)
+            self.editor_title.setText("روی یک مرحله در جدول بالا کلیک کنید.")
+            self.editor_hint.setText("")
+
+    def _selected_id(self) -> str | None:
+        items = self.table.selectedItems()
+        if not items:
+            return None
+        first = self.table.item(items[0].row(), 0)
+        return first.data(Qt.UserRole) if first is not None else None
+
+    def _find_step(self, step_id: str | None) -> WorkflowStep | None:
+        if not step_id:
+            return None
+        return next((step for step in self._steps if step.id == step_id), None)
+
+    # ----------------------------------------------------------------- editor
+    def _on_select(self) -> None:
+        self._load_editor(self._selected_id())
+
+    def _load_editor(self, step_id: str | None) -> None:
+        step = self._find_step(step_id)
+        if step is None:
+            self._set_editor_enabled(False)
+            return
+        self.editor_title.setText(step.title)
+        self.editor_hint.setText(step.hint)
+        self.value_input.setText(step.value)
+        self.enabled_check.setChecked(step.enabled)
+        editable = step.action != "fill_form"
+        self.value_input.setEnabled(editable)
+        if not editable:
+            self.value_input.setPlaceholderText("این مرحله خودکار است و مقدار ندارد")
+        else:
+            self.value_input.setPlaceholderText(
+                "مثلاً: پیام جدید یا یک انتخابگر CSS مثل button.fab"
+            )
+        self.save_button.setEnabled(True)
+        self.status.setText("")
+
+    def _set_editor_enabled(self, enabled: bool) -> None:
+        self.value_input.setEnabled(enabled)
+        self.enabled_check.setEnabled(enabled)
+        self.save_button.setEnabled(enabled)
+
+    def _save_selected(self) -> None:
+        step = self._find_step(self._selected_id())
+        if step is None:
+            _set_status(self.status, "اول یک مرحله را در جدول انتخاب کنید.", "danger")
+            return
+        if step.action != "fill_form":
+            step.value = self.value_input.text().strip()
+        step.enabled = self.enabled_check.isChecked()
+        self.ctx.workflow.save(self._steps)
+        self.refresh()
+        _set_status(self.status, f"مرحله «{step.title}» ذخیره شد.", "success")
+
+    def _reset(self) -> None:
+        self._steps = self.ctx.workflow.reset()
+        self.refresh()
+        _set_status(self.status, "مراحل به حالت پیش‌فرض برگشت.", "muted")
+
+
 class AutomationPage(QWidget):
-    """Gear panel: the three tools, in tabs."""
+    """Gear panel: the tools, in tabs."""
 
     browser_requested = Signal()
 
@@ -639,9 +786,11 @@ class AutomationPage(QWidget):
         self.phone_tab.view_browser.connect(self._show_browser)
         self.category_tab = CategoriesTab(ctx)
         self.broadcast_tab = BroadcastTab(ctx, browser)
+        self.workflow_tab = WorkflowTab(ctx)
         self.tabs.addTab(self.phone_tab, "لیست شماره‌ها")
         self.tabs.addTab(self.category_tab, "دسته‌بندی‌ها")
         self.tabs.addTab(self.broadcast_tab, "ارسال گروهی")
+        self.tabs.addTab(self.workflow_tab, "ورک‌فلو ثبت مخاطب")
         self.tabs.currentChanged.connect(self._on_tab_changed)
         layout.addWidget(self.tabs, 1)
 
@@ -649,6 +798,7 @@ class AutomationPage(QWidget):
         self.phone_tab.refresh()
         self.category_tab.refresh()
         self.broadcast_tab.refresh_categories()
+        self.workflow_tab.refresh()
 
     def _on_tab_changed(self, _index: int) -> None:
         self.refresh()

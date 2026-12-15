@@ -16,16 +16,20 @@ import time
 from pathlib import Path
 from typing import Any, Callable
 
-from PySide6.QtCore import Qt, QTimer, QUrl, Signal
+from PySide6.QtCore import QPoint, Qt, QTimer, QUrl, Signal
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
+from ..core.workflow import default_steps
 from .web_scripts import (
-    ADD_CONTACT_BODY,
+    DIALOG_CHECK_JS,
     DUMP_JS,
+    FILL_FORM_JS,
+    FIND_CLICK_JS,
     PROBE_JS,
     SEND_BODY,
     STEP_MS,
     TASK_WRAPPER,
+    WORKFLOW_INIT_JS,
 )
 from .widgets import make_button
 
@@ -54,6 +58,7 @@ class RubikaBrowser(QWidget):
         self.data_dir.mkdir(parents=True, exist_ok=True)
         self._view = None
         self._tasks: dict[int, QTimer] = {}
+        self._job: dict[str, Any] | None = None
         self._build()
 
     # ---------------------------------------------------------------- widgets
@@ -167,14 +172,180 @@ class RubikaBrowser(QWidget):
         phone: str,
         callback: Callable[[bool, str], None],
         step_ms: int = STEP_MS,
+        steps: list[dict[str, Any]] | None = None,
     ) -> None:
-        """Add one contact: pencil button, + button, form, «افزودن»."""
-        step_ms = max(400, int(step_ms))
-        self._run_task(
-            _body(ADD_CONTACT_BODY, NAME=name, PHONE=phone, STEP=step_ms),
-            callback,
-            timeout=max(120.0, 6 * (step_ms / 1000.0) + 30.0),
+        """Run the contact workflow step by step with real mouse clicks."""
+        if self._view is None:
+            callback(False, "مرورگر داخلی در دسترس نیست.")
+            return
+        if steps is None:
+            steps = [step.to_dict() for step in default_steps()]
+        enabled = [dict(step) for step in steps if step.get("enabled", True)]
+        if not enabled:
+            callback(False, "هیچ مرحله‌ای در ورک‌فلو فعال نیست. در تنظیمات ورک‌فلو مراحل را فعال کنید.")
+            return
+        job: dict[str, Any] = {
+            "name": name,
+            "phone": phone,
+            "steps": enabled,
+            "index": 0,
+            "step": max(400, int(step_ms)),
+            "callback": callback,
+        }
+        self._job = job
+        self._run_js(WORKFLOW_INIT_JS, lambda _result: self._contact_step(job))
+
+    # ------------------------------------------------------ contact workflow
+    def _contact_step(self, job: dict[str, Any]) -> None:
+        if self._job is not job:
+            return
+        if job["index"] >= len(job["steps"]):
+            self._run_js(
+                DIALOG_CHECK_JS, lambda result: self._contact_done(job, result)
+            )
+            return
+        step = job["steps"][job["index"]]
+        action = str(step.get("action") or "")
+        value = str(step.get("value") or "")
+        if action == "fill_form":
+            script = _body(FILL_FORM_JS, NAME=job["name"], PHONE=job["phone"])
+            self._run_js(script, lambda result: self._after_fill(job, step, result))
+        elif action in ("click_fab", "click_text", "click_form_button"):
+            script = _body(FIND_CLICK_JS, ACTION=action, VALUE=value)
+            self._run_js(script, lambda result: self._after_find(job, step, result))
+        else:
+            job["index"] += 1
+            self._contact_step(job)
+
+    def _after_fill(
+        self, job: dict[str, Any], step: dict[str, Any], result: Any
+    ) -> None:
+        if self._job is not job:
+            return
+        if not isinstance(result, dict) or not result.get("ok"):
+            detail = (result or {}).get("detail") if isinstance(result, dict) else None
+            self._finish_job(
+                job,
+                False,
+                f"مرحله «{step.get('title') or 'پر کردن فرم'}» انجام نشد: {detail or 'پاسخ صفحه نامشخص بود.'}",
+            )
+            return
+        job["index"] += 1
+        QTimer.singleShot(max(300, job["step"] // 2), lambda: self._contact_step(job))
+
+    def _after_find(
+        self, job: dict[str, Any], step: dict[str, Any], result: Any
+    ) -> None:
+        if self._job is not job:
+            return
+        title = str(step.get("title") or "کلیک")
+        if not isinstance(result, dict) or not result.get("ok"):
+            detail = (result or {}).get("detail") if isinstance(result, dict) else None
+            self._finish_job(
+                job,
+                False,
+                f"مرحله «{title}» انجام نشد: {detail or 'پاسخ صفحه نامشخص بود.'}",
+            )
+            return
+        x = float(result.get("x") or 0)
+        y = float(result.get("y") or 0)
+        if self._click_real(x, y):
+            QTimer.singleShot(job["step"], lambda: self._after_click(job))
+            return
+        # Fall back to a script click when Qt cannot send the mouse event.
+        script = (
+            "(function () { if (window.__omniClickLast) { window.__omniClickLast(); "
+            "return {ok: true}; } return {ok: false}; })()"
         )
+        self._run_js(script, lambda _result: self._after_click(job))
+
+    def _after_click(self, job: dict[str, Any]) -> None:
+        if self._job is not job:
+            return
+        job["index"] += 1
+        self._contact_step(job)
+
+    def _contact_done(self, job: dict[str, Any], result: Any) -> None:
+        if self._job is not job:
+            return
+        if not isinstance(result, dict):
+            self._finish_job(job, False, "وضعیت پنجره از صفحه خوانده نشد.")
+            return
+        if result.get("open"):
+            text = str(result.get("detail") or "").strip()
+            self._finish_job(
+                job,
+                False,
+                "پنجره «افزودن مخاطب جدید» بسته نشد (احتمالاً شماره تکراری است). متن پنجره: "
+                + text,
+            )
+            return
+        self._finish_job(
+            job,
+            True,
+            f"مخاطب {job['name']} ({job['phone']}) در روبیکا ثبت شد.",
+        )
+
+    def _finish_job(self, job: dict[str, Any], ok: bool, detail: str) -> None:
+        if self._job is job:
+            self._job = None
+        job["callback"](ok, detail)
+
+    def _click_real(self, x: float, y: float) -> bool:
+        """Send a real left mouse click to the page at ``(x, y)``."""
+        if self._view is None:
+            return False
+        try:
+            from PySide6.QtTest import QTest
+
+            QTest.mouseClick(
+                self._view,
+                Qt.LeftButton,
+                Qt.NoModifier,
+                QPoint(int(round(x)), int(round(y))),
+                25,
+            )
+            return True
+        except Exception:  # noqa: BLE001 - QtTest missing or widget gone
+            return False
+
+    def _run_js(
+        self,
+        script: str,
+        callback: Callable[[Any], None],
+        timeout: float = 15.0,
+    ) -> None:
+        """Run one synchronous script and return its JSON result."""
+        if self._view is None:
+            callback(None)
+            return
+        page = self._view.page()
+        state = {"done": False}
+        timer = QTimer(self)
+        timer.setSingleShot(True)
+        timer.setInterval(max(1000, int(timeout * 1000)))
+
+        def finish(result: Any) -> None:
+            if state["done"]:
+                return
+            state["done"] = True
+            timer.stop()
+            timer.deleteLater()
+            self._tasks.pop(id(timer), None)
+            callback(_loads(result))
+
+        timer.timeout.connect(lambda: finish(None))
+        self._tasks[id(timer)] = timer
+        try:
+            page.runJavaScript(script, 0, finish)
+        except Exception:  # noqa: BLE001 - page may be gone
+            state["done"] = True
+            timer.stop()
+            timer.deleteLater()
+            self._tasks.pop(id(timer), None)
+            callback(None)
+            return
+        timer.start()
 
     def save_page_structure(self) -> None:
         """Write the visible elements of the page to a JSON file."""
@@ -268,6 +439,7 @@ class RubikaBrowser(QWidget):
 
     # --------------------------------------------------------------- lifecycle
     def shutdown(self) -> None:
+        self._job = None
         for timer in list(self._tasks.values()):
             timer.stop()
             timer.deleteLater()

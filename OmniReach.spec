@@ -19,6 +19,7 @@ hiddenimports = [
     "PySide6.QtWebChannel",
     "PySide6.QtNetwork",
     "PySide6.QtPrintSupport",
+    "PySide6.QtTest",
 ]
 
 a = Analysis(
