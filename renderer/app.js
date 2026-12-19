@@ -2,7 +2,7 @@
 (function () {
   const I18N = window.OMNI_I18N;
   const ICONS = window.OMNI_ICONS;
-  const APP_VERSION = "0.2.0";
+  const APP_VERSION = "0.2.1";
   const LANG_KEY = "omni.language";
   const RUBIKA_ACCOUNTS_KEY = "omni.rubika.accounts";
   const RUBIKA_ACTIVE_KEY = "omni.rubika.active";
