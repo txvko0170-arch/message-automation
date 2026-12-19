@@ -7,3 +7,5 @@ releases/*.blockmap
 releases/win-unpacked/
 releases/builder-*.yml
 dist/
+
+.test-profile/

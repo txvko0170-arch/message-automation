@@ -2,6 +2,11 @@
 const { app, BrowserWindow, ipcMain, session } = require("electron");
 const path = require("path");
 
+// Optional separate data folder (used for test runs).
+if (process.env.OMNI_USER_DATA) {
+  app.setPath("userData", process.env.OMNI_USER_DATA);
+}
+
 function createWindow() {
   const win = new BrowserWindow({
     width: 1200,
