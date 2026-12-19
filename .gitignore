@@ -1,7 +1,9 @@
-.venv/
+node_modules/
 __pycache__/
 *.pyc
-.pytest_cache/
-build/
-dist/
 *.log
+releases/*.exe
+releases/*.blockmap
+releases/win-unpacked/
+releases/builder-*.yml
+dist/

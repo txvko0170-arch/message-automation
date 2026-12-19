@@ -1,0 +1,43 @@
+{
+  "name": "omnireach",
+  "version": "0.1.0",
+  "description": "OmniReach desktop app for Rubika, Telegram and WhatsApp",
+  "main": "main.js",
+  "private": true,
+  "scripts": {
+    "start": "install-electron && electron .",
+    "preview": "bun run tools/preview-server.js",
+    "dist": "electron-builder --win nsis"
+  },
+  "build": {
+    "appId": "com.omnireach.app",
+    "productName": "OmniReach",
+    "directories": {
+      "output": "releases"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "renderer/**/*",
+      "package.json"
+    ],
+    "win": {
+      "target": [
+        "nsis"
+      ],
+      "artifactName": "OmniReach-Setup-${version}.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "OmniReach"
+    }
+  },
+  "devDependencies": {
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0"
+  }
+}
