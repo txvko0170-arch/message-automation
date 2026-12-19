@@ -1,5 +1,5 @@
 // OmniReach desktop shell (Electron + Bun).
-const { app, BrowserWindow } = require("electron");
+const { app, BrowserWindow, ipcMain, session } = require("electron");
 const path = require("path");
 
 function createWindow() {
@@ -21,6 +21,17 @@ function createWindow() {
 
   win.loadFile(path.join(__dirname, "renderer", "index.html"));
 }
+
+// Remove the saved login data of a deleted account.
+ipcMain.handle("omni:clear-partition", async (_event, partition) => {
+  if (typeof partition !== "string" || !partition.startsWith("persist:rubika-")) {
+    return false;
+  }
+  const ses = session.fromPartition(partition);
+  await ses.clearStorageData();
+  await ses.clearCache();
+  return true;
+});
 
 app.whenReady().then(() => {
   createWindow();
