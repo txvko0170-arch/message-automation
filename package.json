@@ -1,6 +1,6 @@
 {
   "name": "omnireach",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "OmniReach desktop app for Rubika, Telegram and WhatsApp",
   "main": "main.js",
   "private": true,

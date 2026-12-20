@@ -2,12 +2,13 @@
 (function () {
   const I18N = window.OMNI_I18N;
   const ICONS = window.OMNI_ICONS;
-  const APP_VERSION = "0.5.0";
+  const APP_VERSION = "0.6.0";
   const LANG_KEY = "omni.language";
   const RUBIKA_ACCOUNTS_KEY = "omni.rubika.accounts";
   const RUBIKA_ACTIVE_KEY = "omni.rubika.active";
   const AUTOMATIONS_KEY = "omni.rubika.automations";
   const CONTACT_LISTS_KEY = "omni.rubika.contactLists";
+  const CONTACT_CATEGORIES_KEY = "omni.rubika.contactCategories";
   const RUBIKA_URL = "https://web.rubika.ir/";
 
   const AUTOMATION_ACTIONS = [
@@ -40,9 +41,12 @@
     picking: null,
     running: null,
     contactLists: [],
+    categories: [],
     contactsOpen: false,
     editingListId: null,
     editingCategoryId: null,
+    renamingListId: null,
+    renamingCategoryId: null,
     importing: null,
     contactPicker: null
   };
@@ -316,31 +320,53 @@
   }
 
   function loadContactLists() {
-    const raw = loadJson(CONTACT_LISTS_KEY, []);
-    const lists = Array.isArray(raw) ? raw : [];
-    state.contactLists = lists
+    const rawLists = loadJson(CONTACT_LISTS_KEY, []);
+    const rawCats = loadJson(CONTACT_CATEGORIES_KEY, []);
+    const cats = [];
+    const catIds = {};
+
+    (Array.isArray(rawCats) ? rawCats : []).forEach(function (c) {
+      if (!c || !c.id || typeof c.name !== "string") return;
+      const id = String(c.id);
+      if (catIds[id]) return;
+      const contacts = Array.isArray(c.contacts) ? c.contacts : [];
+      cats.push({ id: id, name: c.name, contacts: contacts.map(normalizeContact).filter(Boolean) });
+      catIds[id] = true;
+    });
+
+    // v0.5.0 stored categories inside each list. Move them to the global list once.
+    let migrated = false;
+    const lists = (Array.isArray(rawLists) ? rawLists : [])
       .filter(function (l) { return l && l.id && typeof l.name === "string"; })
       .map(function (l) {
-        const cats = Array.isArray(l.categories) ? l.categories : [];
-        return {
-          id: l.id,
-          name: l.name,
-          categories: cats
-            .filter(function (c) { return c && c.id && typeof c.name === "string"; })
-            .map(function (c) {
-              const contacts = Array.isArray(c.contacts) ? c.contacts : [];
-              return {
-                id: c.id,
-                name: c.name,
-                contacts: contacts.map(normalizeContact).filter(Boolean)
-              };
-            })
-        };
+        let ids = [];
+        if (Array.isArray(l.categoryIds)) {
+          ids = l.categoryIds
+            .map(String)
+            .filter(function (id, i, arr) { return catIds[id] && arr.indexOf(id) === i; });
+        } else if (Array.isArray(l.categories)) {
+          migrated = true;
+          l.categories.forEach(function (c) {
+            if (!c || !c.id || typeof c.name !== "string") return;
+            let id = String(c.id);
+            if (catIds[id]) id = makeId("c");
+            const contacts = Array.isArray(c.contacts) ? c.contacts : [];
+            cats.push({ id: id, name: c.name, contacts: contacts.map(normalizeContact).filter(Boolean) });
+            catIds[id] = true;
+            ids.push(id);
+          });
+        }
+        return { id: String(l.id), name: l.name, categoryIds: ids };
       });
+
+    state.categories = cats;
+    state.contactLists = lists;
+    if (migrated) saveContactLists();
   }
 
   function saveContactLists() {
     saveJson(CONTACT_LISTS_KEY, state.contactLists);
+    saveJson(CONTACT_CATEGORIES_KEY, state.categories);
   }
 
   function currentContactList() {
@@ -349,25 +375,47 @@
     );
   }
 
+  function categoryById(id) {
+    return state.categories.find(function (c) { return c.id === id; }) || null;
+  }
+
   function currentCategory() {
-    const list = currentContactList();
-    if (!list) return null;
-    return list.categories.find(function (c) { return c.id === state.editingCategoryId; }) || null;
+    return categoryById(state.editingCategoryId);
+  }
+
+  function listCategories(list) {
+    if (!list) return [];
+    return list.categoryIds.map(categoryById).filter(Boolean);
   }
 
   function listContactCount(list) {
-    return list.categories.reduce(function (sum, c) { return sum + c.contacts.length; }, 0);
+    return listCategories(list).reduce(function (sum, c) { return sum + c.contacts.length; }, 0);
+  }
+
+  function categoryListCount(catId) {
+    return state.contactLists.filter(function (l) { return l.categoryIds.indexOf(catId) !== -1; }).length;
   }
 
   function createContactList(rawName) {
     const name = String(rawName || "").trim() || t("listWord") + " " + (state.contactLists.length + 1);
-    const list = { id: makeId("l"), name: name, categories: [] };
+    const list = { id: makeId("l"), name: name, categoryIds: [] };
     state.contactLists.push(list);
     saveContactLists();
     state.contactsOpen = true;
     state.editingListId = list.id;
     state.editingCategoryId = null;
+    state.renamingListId = null;
+    state.renamingCategoryId = null;
     state.contactPicker = null;
+    refreshDevPanel();
+  }
+
+  function renameContactList(id, rawName) {
+    const list = state.contactLists.find(function (l) { return l.id === id; });
+    if (!list) return;
+    const name = String(rawName || "").trim();
+    if (name) list.name = name.slice(0, 60);
+    saveContactLists();
     refreshDevPanel();
   }
 
@@ -381,30 +429,64 @@
       state.editingCategoryId = null;
       state.contactPicker = null;
     }
+    if (state.renamingListId === id) state.renamingListId = null;
     saveContactLists();
     refreshDevPanel();
   }
 
-  function createCategory(rawName) {
+  function createCategory(rawName, addToList) {
+    const name = String(rawName || "").trim() || t("categoryWord") + " " + (state.categories.length + 1);
+    const cat = { id: makeId("c"), name: name, contacts: [] };
+    state.categories.push(cat);
     const list = currentContactList();
+    if (addToList && list && list.categoryIds.indexOf(cat.id) === -1) {
+      list.categoryIds.push(cat.id);
+    }
+    saveContactLists();
+    refreshDevPanel();
+  }
+
+  function renameCategory(catId, rawName) {
+    const cat = categoryById(catId);
+    if (!cat) return;
+    const name = String(rawName || "").trim();
+    if (name) cat.name = name.slice(0, 60);
+    saveContactLists();
+    refreshDevPanel();
+  }
+
+  function addCategoryToList(list, catId) {
+    if (!list || !categoryById(catId)) return;
+    if (list.categoryIds.indexOf(catId) !== -1) return;
+    list.categoryIds.push(catId);
+    saveContactLists();
+    refreshDevPanel();
+  }
+
+  function removeCategoryFromList(list, catId) {
     if (!list) return;
-    const name = String(rawName || "").trim() || t("categoryWord") + " " + (list.categories.length + 1);
-    list.categories.push({ id: makeId("c"), name: name, contacts: [] });
+    list.categoryIds = list.categoryIds.filter(function (id) { return id !== catId; });
+    if (state.editingCategoryId === catId) {
+      state.editingCategoryId = null;
+      state.contactPicker = null;
+    }
     saveContactLists();
     refreshDevPanel();
   }
 
   function deleteCategory(catId) {
-    const list = currentContactList();
-    if (!list) return;
-    const cat = list.categories.find(function (c) { return c.id === catId; });
+    const cat = categoryById(catId);
     if (!cat) return;
     if (!window.confirm(t("deleteCategoryConfirm").replace("{name}", cat.name))) return;
-    list.categories = list.categories.filter(function (c) { return c.id !== catId; });
+    state.categories = state.categories.filter(function (c) { return c.id !== catId; });
+    state.contactLists.forEach(function (l) {
+      l.categoryIds = l.categoryIds.filter(function (id) { return id !== catId; });
+    });
     if (state.editingCategoryId === catId) {
       state.editingCategoryId = null;
       state.contactPicker = null;
     }
+    if (state.renamingCategoryId === catId) state.renamingCategoryId = null;
     saveContactLists();
     refreshDevPanel();
   }
@@ -743,6 +825,8 @@
       state.contactsOpen = false;
       state.editingListId = null;
       state.editingCategoryId = null;
+      state.renamingListId = null;
+      state.renamingCategoryId = null;
       state.contactPicker = null;
       if (state.importing) cancelContactImport();
       const devBtn = document.getElementById("rubika-dev-btn");
@@ -770,6 +854,8 @@
       state.contactsOpen = false;
       state.editingListId = null;
       state.editingCategoryId = null;
+      state.renamingListId = null;
+      state.renamingCategoryId = null;
       state.contactPicker = null;
       if (state.importing) cancelContactImport();
     } else {
@@ -830,8 +916,18 @@
       </div>`;
   }
 
+  function renderRenameForm(kind, id, name) {
+    return `
+      <form class="auto-create rename-form" data-rename-form="${kind}" data-rename-id="${id}">
+        <input type="text" data-rename-input maxlength="60" value="${escapeHtml(name)}" autocomplete="off" />
+        <button type="submit" class="primary-btn">${t("save")}</button>
+        <button type="button" class="row-btn" data-rename-cancel>${t("cancel")}</button>
+      </form>`;
+  }
+
   function renderContactsLists() {
     const lists = state.contactLists;
+    const cats = state.categories;
     return `
       <div class="dev-wrap">
         <div class="dev-head">
@@ -841,6 +937,7 @@
           </div>
           <button type="button" class="row-btn" id="contacts-back-dev">${t("back")}</button>
         </div>
+        <div class="contacts-subhead"><div class="label">${t("listsTitle")}</div></div>
         <form class="auto-create" id="new-contact-list-form">
           <input type="text" id="new-contact-list-name" maxlength="60" placeholder="${t("listNamePlaceholder")}" autocomplete="off" />
           <button type="submit" class="primary-btn">+ ${t("newList")}</button>
@@ -849,14 +946,41 @@
           ? `<div class="auto-empty">${t("noLists")}</div>`
           : `<div class="auto-list">
               ${lists.map(function (l) {
+                if (state.renamingListId === l.id) return renderRenameForm("list", l.id, l.name);
                 return `
                 <div class="automation-row" data-open-list="${l.id}" role="button" tabindex="0">
                   <span class="automation-icon">${ICONS.contacts}</span>
                   <div class="account-row-main">
                     <div class="account-row-name">${escapeHtml(l.name)}</div>
-                    <div class="account-row-tag">${t("categoryCount").replace("{count}", l.categories.length)} · ${t("contactCount").replace("{count}", listContactCount(l))}</div>
+                    <div class="account-row-tag">${t("categoryCount").replace("{count}", l.categoryIds.length)} · ${t("contactCount").replace("{count}", listContactCount(l))}</div>
                   </div>
+                  <button type="button" class="row-btn" data-rename-list="${l.id}">${t("rename")}</button>
                   <button type="button" class="row-btn danger" data-delete-list="${l.id}">${t("deleteAccount")}</button>
+                </div>`;
+              }).join("")}
+            </div>`}
+        <div class="contacts-subhead">
+          <div class="label">${t("categoriesTitle")}</div>
+          <div class="hint">${t("categoriesHint")}</div>
+        </div>
+        <form class="auto-create" id="new-category-form">
+          <input type="text" id="new-category-name" maxlength="60" placeholder="${t("categoryNamePlaceholder")}" autocomplete="off" />
+          <button type="submit" class="primary-btn">+ ${t("newCategory")}</button>
+        </form>
+        ${cats.length === 0
+          ? `<div class="auto-empty">${t("noCategoriesHome")}</div>`
+          : `<div class="auto-list">
+              ${cats.map(function (c) {
+                if (state.renamingCategoryId === c.id) return renderRenameForm("category", c.id, c.name);
+                return `
+                <div class="automation-row" data-open-category="${c.id}" role="button" tabindex="0">
+                  <span class="automation-icon">${ICONS.folder}</span>
+                  <div class="account-row-main">
+                    <div class="account-row-name">${escapeHtml(c.name)}</div>
+                    <div class="account-row-tag">${t("contactCount").replace("{count}", c.contacts.length)} · ${t("categoryListCount").replace("{count}", categoryListCount(c.id))}</div>
+                  </div>
+                  <button type="button" class="row-btn" data-rename-category="${c.id}">${t("rename")}</button>
+                  <button type="button" class="row-btn danger" data-delete-category="${c.id}">${t("deleteAccount")}</button>
                 </div>`;
               }).join("")}
             </div>`}
@@ -866,23 +990,41 @@
   function renderListView() {
     const list = currentContactList();
     if (!list) return renderContactsLists();
+    const cats = listCategories(list);
+    const available = state.categories.filter(function (c) { return list.categoryIds.indexOf(c.id) === -1; });
     return `
       <div class="dev-wrap">
         <div class="dev-head">
           <div>
             <div class="manager-title">${escapeHtml(list.name)}</div>
-            <div class="manager-sub">${t("categoryCount").replace("{count}", list.categories.length)} · ${t("contactCount").replace("{count}", listContactCount(list))} · ${t("autoSaved")}</div>
+            <div class="manager-sub">${t("categoryCount").replace("{count}", cats.length)} · ${t("contactCount").replace("{count}", listContactCount(list))} · ${t("autoSaved")}</div>
           </div>
-          <button type="button" class="row-btn" id="list-back-lists">${t("back")}</button>
+          <div class="dev-head-actions">
+            <button type="button" class="row-btn" data-rename-list="${list.id}">${t("rename")}</button>
+            <button type="button" class="row-btn" id="list-back-lists">${t("back")}</button>
+          </div>
         </div>
-        <form class="auto-create" id="new-category-form">
-          <input type="text" id="new-category-name" maxlength="60" placeholder="${t("categoryNamePlaceholder")}" autocomplete="off" />
+        ${state.renamingListId === list.id ? renderRenameForm("list", list.id, list.name) : ""}
+        <div class="contacts-subhead"><div class="label">${t("newCategory")}</div></div>
+        <form class="auto-create" id="new-list-category-form">
+          <input type="text" id="new-list-category-name" maxlength="60" placeholder="${t("categoryNamePlaceholder")}" autocomplete="off" />
           <button type="submit" class="primary-btn">+ ${t("newCategory")}</button>
         </form>
-        ${list.categories.length === 0
+        ${available.length ? `
+        <form class="auto-create" id="add-category-form">
+          <select id="add-category-select" aria-label="${t("addExistingCategory")}">
+            <option value="">${t("chooseCategory")}</option>
+            ${available.map(function (c) {
+              return `<option value="${c.id}">${escapeHtml(c.name)}</option>`;
+            }).join("")}
+          </select>
+          <button type="submit" class="primary-btn">${t("addToThisList")}</button>
+        </form>` : ""}
+        ${cats.length === 0
           ? `<div class="auto-empty">${t("noCategories")}</div>`
           : `<div class="auto-list">
-              ${list.categories.map(function (c) {
+              ${cats.map(function (c) {
+                if (state.renamingCategoryId === c.id) return renderRenameForm("category", c.id, c.name);
                 return `
                 <div class="automation-row" data-open-category="${c.id}" role="button" tabindex="0">
                   <span class="automation-icon">${ICONS.folder}</span>
@@ -890,7 +1032,8 @@
                     <div class="account-row-name">${escapeHtml(c.name)}</div>
                     <div class="account-row-tag">${t("contactCount").replace("{count}", c.contacts.length)}</div>
                   </div>
-                  <button type="button" class="row-btn danger" data-delete-category="${c.id}">${t("deleteAccount")}</button>
+                  <button type="button" class="row-btn" data-rename-category="${c.id}">${t("rename")}</button>
+                  <button type="button" class="row-btn danger" data-remove-category="${c.id}">${t("removeFromList")}</button>
                 </div>`;
               }).join("")}
             </div>`}
@@ -900,7 +1043,7 @@
   function renderCategoryView() {
     const list = currentContactList();
     const cat = currentCategory();
-    if (!list || !cat) return renderListView();
+    if (!cat) return list ? renderListView() : renderContactsLists();
     const picker = state.contactPicker && state.contactPicker.categoryId === cat.id ? state.contactPicker : null;
     if (picker) return renderContactPicker(cat, picker);
     return `
@@ -908,13 +1051,15 @@
         <div class="dev-head">
           <div>
             <div class="manager-title">${escapeHtml(cat.name)}</div>
-            <div class="manager-sub">${escapeHtml(list.name)} · ${t("contactCount").replace("{count}", cat.contacts.length)} · ${t("autoSaved")}</div>
+            <div class="manager-sub">${list ? escapeHtml(list.name) + " · " : ""}${t("contactCount").replace("{count}", cat.contacts.length)} · ${t("autoSaved")}</div>
           </div>
           <div class="dev-head-actions">
+            <button type="button" class="row-btn" data-rename-category="${cat.id}">${t("rename")}</button>
             <button type="button" class="primary-btn" id="import-contacts-btn">${t("importFromRubika")}</button>
             <button type="button" class="row-btn" id="category-back-list">${t("back")}</button>
           </div>
         </div>
+        ${state.renamingCategoryId === cat.id ? renderRenameForm("category", cat.id, cat.name) : ""}
         ${cat.contacts.length === 0
           ? `<div class="auto-empty">${t("noContacts")}</div>`
           : `<div class="auto-list">
@@ -1172,6 +1317,8 @@
       state.contactsOpen = false;
       state.editingListId = null;
       state.editingCategoryId = null;
+      state.renamingListId = null;
+      state.renamingCategoryId = null;
       state.contactPicker = null;
       refreshDevPanel();
     });
@@ -1185,10 +1332,21 @@
 
     dev.querySelectorAll("[data-open-list]").forEach(function (row) {
       row.addEventListener("click", function (e) {
-        if (e.target.closest("[data-delete-list]")) return;
+        if (e.target.closest("button")) return;
         state.editingListId = row.dataset.openList;
         state.editingCategoryId = null;
+        state.renamingListId = null;
+        state.renamingCategoryId = null;
         state.contactPicker = null;
+        refreshDevPanel();
+      });
+    });
+
+    dev.querySelectorAll("[data-rename-list]").forEach(function (btn) {
+      btn.addEventListener("click", function (e) {
+        e.stopPropagation();
+        state.renamingListId = btn.dataset.renameList;
+        state.renamingCategoryId = null;
         refreshDevPanel();
       });
     });
@@ -1204,6 +1362,8 @@
     if (backLists) backLists.addEventListener("click", function () {
       state.editingListId = null;
       state.editingCategoryId = null;
+      state.renamingListId = null;
+      state.renamingCategoryId = null;
       state.contactPicker = null;
       refreshDevPanel();
     });
@@ -1212,15 +1372,46 @@
     if (catForm) catForm.addEventListener("submit", function (e) {
       e.preventDefault();
       const input = dev.querySelector("#new-category-name");
-      createCategory(input ? input.value : "");
+      createCategory(input ? input.value : "", false);
+    });
+
+    const listCatForm = dev.querySelector("#new-list-category-form");
+    if (listCatForm) listCatForm.addEventListener("submit", function (e) {
+      e.preventDefault();
+      const input = dev.querySelector("#new-list-category-name");
+      createCategory(input ? input.value : "", true);
+    });
+
+    const addCatForm = dev.querySelector("#add-category-form");
+    if (addCatForm) addCatForm.addEventListener("submit", function (e) {
+      e.preventDefault();
+      const sel = dev.querySelector("#add-category-select");
+      if (sel && sel.value) addCategoryToList(currentContactList(), sel.value);
     });
 
     dev.querySelectorAll("[data-open-category]").forEach(function (row) {
       row.addEventListener("click", function (e) {
-        if (e.target.closest("[data-delete-category]")) return;
+        if (e.target.closest("button")) return;
         state.editingCategoryId = row.dataset.openCategory;
+        state.renamingCategoryId = null;
         state.contactPicker = null;
         refreshDevPanel();
+      });
+    });
+
+    dev.querySelectorAll("[data-rename-category]").forEach(function (btn) {
+      btn.addEventListener("click", function (e) {
+        e.stopPropagation();
+        state.renamingCategoryId = btn.dataset.renameCategory;
+        state.renamingListId = null;
+        refreshDevPanel();
+      });
+    });
+
+    dev.querySelectorAll("[data-remove-category]").forEach(function (btn) {
+      btn.addEventListener("click", function (e) {
+        e.stopPropagation();
+        removeCategoryFromList(currentContactList(), btn.dataset.removeCategory);
       });
     });
 
@@ -1231,9 +1422,34 @@
       });
     });
 
+    dev.querySelectorAll("[data-rename-form]").forEach(function (form) {
+      form.addEventListener("submit", function (e) {
+        e.preventDefault();
+        const input = form.querySelector("[data-rename-input]");
+        const value = input ? input.value : "";
+        const id = form.dataset.renameId;
+        if (form.dataset.renameForm === "list") {
+          state.renamingListId = null;
+          renameContactList(id, value);
+        } else {
+          state.renamingCategoryId = null;
+          renameCategory(id, value);
+        }
+      });
+    });
+
+    dev.querySelectorAll("[data-rename-cancel]").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        state.renamingListId = null;
+        state.renamingCategoryId = null;
+        refreshDevPanel();
+      });
+    });
+
     const backList = dev.querySelector("#category-back-list");
     if (backList) backList.addEventListener("click", function () {
       state.editingCategoryId = null;
+      state.renamingCategoryId = null;
       state.contactPicker = null;
       refreshDevPanel();
     });
@@ -1782,6 +1998,8 @@
       state.contactsOpen = false;
       state.editingListId = null;
       state.editingCategoryId = null;
+      state.renamingListId = null;
+      state.renamingCategoryId = null;
       state.contactPicker = null;
     }
     renderSidebar();

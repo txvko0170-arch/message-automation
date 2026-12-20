@@ -805,6 +805,45 @@ body {
   flex-shrink: 0;
 }
 
+.contacts-subhead {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.contacts-subhead .label {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.contacts-subhead .hint {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.auto-create select {
+  flex: 1;
+  min-width: 0;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  color: var(--text);
+  padding: 9px 12px;
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.auto-create select:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+.rename-form {
+  width: 100%;
+}
+
 .contact-row {
   display: flex;
   align-items: center;
