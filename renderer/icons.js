@@ -36,6 +36,10 @@ window.OMNI_ICONS = {
       <circle cx="12" cy="12" r="1.6" fill="currentColor" stroke="none"/>
       <path d="M12 2v3M12 19v3M2 12h3M19 12h3"/>
     </svg>`,
+  play: `
+    <svg viewBox="0 0 24 24" aria-hidden="true" fill="currentColor">
+      <path d="M8 5.3v13.4a1 1 0 0 0 1.53.85l10.6-6.7a1 1 0 0 0 0-1.7L9.53 4.45A1 1 0 0 0 8 5.3z"/>
+    </svg>`,
   gear: `
     <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
       <circle cx="12" cy="12" r="3.2"/>

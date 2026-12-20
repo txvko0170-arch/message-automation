@@ -310,8 +310,18 @@ body {
   position: relative;
 }
 
-.channel-body.picking .dev-area {
+.channel-body.picking .dev-area,
+.channel-body.running .dev-area {
   display: none;
+}
+
+.run-bar {
+  border-color: #35c46b;
+}
+
+.run-bar .pick-bar-dot {
+  background: #35c46b;
+  animation: none;
 }
 
 .pick-bar {
@@ -741,6 +751,40 @@ body {
 .pick-btn svg {
   width: 16px;
   height: 16px;
+}
+
+.play-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid #35c46b;
+  background: rgba(53, 196, 107, 0.14);
+  color: #7ee2a3;
+  border-radius: 9px;
+  padding: 6px 12px;
+  font: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.play-btn:hover {
+  background: #35c46b;
+  color: #06140c;
+}
+
+.play-btn svg {
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
+}
+
+.dev-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
 }
 
 .picked-note {

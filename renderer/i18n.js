@@ -75,7 +75,20 @@ window.OMNI_I18N = {
     moveUp: "یک پله بالا",
     moveDown: "یک پله پایین",
     deleteStep: "حذف مرحله",
-    autoSaved: "تغییرات خودکار ذخیره می‌شود."
+    autoSaved: "تغییرات خودکار ذخیره می‌شود.",
+    stepName: "نام مرحله",
+    stepNamePlaceholder: "مثلاً کلیک روی دکمه ارسال",
+    runAutomation: "اجرا",
+    stopRun: "توقف",
+    runStarting: "در حال آماده‌سازی صفحه…",
+    runBarStep: "مرحله {index} از {total}: {action}",
+    runDone: "اتوماسیون تمام شد.",
+    runDesktopOnly: "اجرای اتوماسیون فقط در نسخه دسکتاپ کار می‌کند.",
+    runNoSteps: "این اتوماسیون هنوز مرحله‌ای ندارد.",
+    runError: "مرحله {index} اجرا نشد: {reason}",
+    runReasonUnsupported: "این کار هنوز اجرا نمی‌شود.",
+    runReasonNoSelector: "دکمه‌ای برای این مرحله انتخاب نشده است.",
+    runReasonNotFound: "دکمه در صفحه پیدا نشد."
   },
   en: {
     appName: "OmniReach",
@@ -152,6 +165,19 @@ window.OMNI_I18N = {
     moveUp: "Move up",
     moveDown: "Move down",
     deleteStep: "Delete step",
-    autoSaved: "Changes are saved automatically."
+    autoSaved: "Changes are saved automatically.",
+    stepName: "Step name",
+    stepNamePlaceholder: "For example Click the send button",
+    runAutomation: "Run",
+    stopRun: "Stop",
+    runStarting: "Preparing the page…",
+    runBarStep: "Step {index} of {total}: {action}",
+    runDone: "Automation finished.",
+    runDesktopOnly: "Running an automation works only in the desktop app.",
+    runNoSteps: "This automation has no steps yet.",
+    runError: "Step {index} failed: {reason}",
+    runReasonUnsupported: "This action does not run yet.",
+    runReasonNoSelector: "No button is picked for this step.",
+    runReasonNotFound: "The button was not found on the page."
   }
 };

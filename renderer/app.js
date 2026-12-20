@@ -2,7 +2,7 @@
 (function () {
   const I18N = window.OMNI_I18N;
   const ICONS = window.OMNI_ICONS;
-  const APP_VERSION = "0.3.1";
+  const APP_VERSION = "0.4.0";
   const LANG_KEY = "omni.language";
   const RUBIKA_ACCOUNTS_KEY = "omni.rubika.accounts";
   const RUBIKA_ACTIVE_KEY = "omni.rubika.active";
@@ -41,7 +41,8 @@
     automationOpen: false,
     editingAutomationId: null,
     automations: [],
-    picking: null
+    picking: null,
+    running: null
   };
 
   // ---------- Helpers ----------
@@ -306,6 +307,8 @@
 
     // A full re-render removes the webview and the pick bar.
     state.picking = null;
+    state.running = null;
+    hideRunBar();
 
     if (state.view === "settings") {
       content.innerHTML = renderSettings();
@@ -651,6 +654,7 @@
                     <div class="account-row-name">${escapeHtml(a.name)}</div>
                     <div class="account-row-tag">${t("stepCount").replace("{count}", a.steps.length)}</div>
                   </div>
+                  <button type="button" class="play-btn" data-run-automation="${a.id}" title="${t("runAutomation")}" aria-label="${t("runAutomation")}">${ICONS.play}<span>${t("runAutomation")}</span></button>
                   <button type="button" class="row-btn danger" data-delete-automation="${a.id}">${t("deleteAccount")}</button>
                 </div>`;
               }).join("")}
@@ -700,7 +704,10 @@
             <button type="button" class="mini-btn danger" data-step-delete title="${t("deleteStep")}" aria-label="${t("deleteStep")}">✕</button>
           </div>
         </div>
-        <div class="step-params">${renderStepFields(step)}</div>
+        <div class="step-params">
+          <label class="field"><span>${t("stepName")}</span><input type="text" data-step-name value="${escapeHtml(step.name || "")}" placeholder="${t("stepNamePlaceholder")}" maxlength="60" autocomplete="off" /></label>
+          ${renderStepFields(step)}
+        </div>
       </div>`;
   }
 
@@ -712,7 +719,10 @@
             <div class="manager-title">${escapeHtml(auto.name)}</div>
             <div class="manager-sub">${t("stepCount").replace("{count}", auto.steps.length)} · ${t("autoSaved")}</div>
           </div>
-          <button type="button" class="row-btn" id="automation-back-list">${t("back")}</button>
+          <div class="dev-head-actions">
+            <button type="button" class="play-btn" id="run-automation-btn" title="${t("runAutomation")}" aria-label="${t("runAutomation")}">${ICONS.play}<span>${t("runAutomation")}</span></button>
+            <button type="button" class="row-btn" id="automation-back-list">${t("back")}</button>
+          </div>
         </div>
         <div class="flow">
           <div class="flow-node"><span class="flow-dot"></span>${t("start")}</div>
@@ -766,7 +776,7 @@
 
     dev.querySelectorAll("[data-open-automation]").forEach(function (row) {
       row.addEventListener("click", function (e) {
-        if (e.target.closest("[data-delete-automation]")) return;
+        if (e.target.closest("[data-delete-automation]") || e.target.closest("[data-run-automation]")) return;
         state.editingAutomationId = row.dataset.openAutomation;
         refreshDevPanel();
       });
@@ -779,6 +789,14 @@
       });
     });
 
+    dev.querySelectorAll("[data-run-automation]").forEach(function (btn) {
+      btn.addEventListener("click", function (e) {
+        e.stopPropagation();
+        const auto = state.automations.find(function (a) { return a.id === btn.dataset.runAutomation; });
+        if (auto) runAutomation(auto);
+      });
+    });
+
     if (state.editingAutomationId) bindAutomationEditor(dev);
   }
 
@@ -786,9 +804,12 @@
     const auto = currentAutomation();
     if (!auto) return;
 
+    const runBtn = dev.querySelector("#run-automation-btn");
+    if (runBtn) runBtn.addEventListener("click", function () { runAutomation(auto); });
+
     const addBtn = dev.querySelector("#add-step-btn");
     if (addBtn) addBtn.addEventListener("click", function () {
-      auto.steps.push({ id: makeId("s"), action: "sendMessage", params: defaultParams("sendMessage") });
+      auto.steps.push({ id: makeId("s"), name: "", action: "sendMessage", params: defaultParams("sendMessage") });
       saveAutomations();
       refreshDevPanel();
     });
@@ -796,6 +817,12 @@
     dev.querySelectorAll(".step-card").forEach(function (card, index) {
       const step = auto.steps[index];
       if (!step) return;
+
+      const nameInput = card.querySelector("[data-step-name]");
+      if (nameInput) nameInput.addEventListener("input", function () {
+        step.name = nameInput.value;
+        saveAutomations();
+      });
 
       const select = card.querySelector("[data-step-action]");
       if (select) select.addEventListener("change", function () {
@@ -826,6 +853,161 @@
         refreshDevPanel();
       });
     });
+  }
+
+  // ---------- Automation runner ----------
+
+  function sleep(ms) {
+    return new Promise(function (resolve) { setTimeout(resolve, ms); });
+  }
+
+  function clickInWebview(wv, selector) {
+    const code =
+      "(function(){var sel=" + JSON.stringify(String(selector || "")) + ";" +
+      "var el=null;try{el=document.querySelector(sel);}catch(e){return {ok:false};}" +
+      "if(!el)return {ok:false};" +
+      "try{el.scrollIntoView({block:'center'});}catch(e){}" +
+      "try{el.click();}catch(e){return {ok:false};}" +
+      "return {ok:true};})()";
+    try {
+      return Promise.resolve(wv.executeJavaScript(code, true)).then(
+        function (r) { return !!(r && r.ok); },
+        function () { return false; }
+      );
+    } catch (e) {
+      return Promise.resolve(false);
+    }
+  }
+
+  function showRunBar(text) {
+    const body = document.querySelector(".channel-body");
+    if (!body) return;
+    let bar = document.getElementById("run-bar");
+    if (!bar) {
+      bar = document.createElement("div");
+      bar.id = "run-bar";
+      bar.className = "pick-bar run-bar";
+      bar.innerHTML =
+        `<span class="pick-bar-dot"></span><span class="pick-bar-text" id="run-bar-text"></span>` +
+        `<button type="button" class="row-btn" id="run-stop">${t("stopRun")}</button>`;
+      body.appendChild(bar);
+      bar.querySelector("#run-stop").addEventListener("click", cancelRun);
+    }
+    const txt = bar.querySelector("#run-bar-text");
+    if (txt) txt.textContent = text || "";
+  }
+
+  function hideRunBar() {
+    const bar = document.getElementById("run-bar");
+    if (bar) bar.remove();
+  }
+
+  function restoreAfterRun() {
+    const body = document.querySelector(".channel-body");
+    if (body) {
+      body.classList.remove("running");
+      if (state.devOpen) body.classList.add("dev-open");
+    }
+    hideRunBar();
+    if (state.devOpen) refreshDevPanel();
+  }
+
+  function cancelRun() {
+    if (!state.running) return;
+    state.running = null;
+    restoreAfterRun();
+  }
+
+  function failRun(run, index, reason) {
+    if (state.running !== run) return;
+    state.running = null;
+    restoreAfterRun();
+    window.alert(t("runError").replace("{index}", index + 1).replace("{reason}", reason));
+  }
+
+  async function runAutomation(auto) {
+    if (state.running) return;
+    if (!isDesktop()) {
+      window.alert(t("runDesktopOnly"));
+      return;
+    }
+    if (!auto.steps.length) {
+      window.alert(t("runNoSteps"));
+      return;
+    }
+    if (state.picking) cancelPicking();
+
+    let wv = rubikaWebview();
+    if (!wv) {
+      mountRubikaWebview();
+      wv = rubikaWebview();
+    }
+    if (!wv) return;
+
+    const run = { autoId: auto.id };
+    state.running = run;
+    if (state.managerOpen) {
+      state.managerOpen = false;
+      const mBtn = document.getElementById("rubika-manage-btn");
+      if (mBtn) mBtn.classList.remove("active");
+    }
+    const body = document.querySelector(".channel-body");
+    if (body) {
+      body.classList.remove("dev-open", "manager-open");
+      body.classList.add("running");
+    }
+    showRunBar(t("runStarting"));
+
+    await whenWebviewReady(wv);
+
+    const total = auto.steps.length;
+    for (let i = 0; i < total; i++) {
+      if (state.running !== run) return;
+      const step = auto.steps[i];
+      const actionName = t(actionLabelKey(step.action));
+      showRunBar(
+        t("runBarStep")
+          .replace("{index}", i + 1)
+          .replace("{total}", total)
+          .replace("{action}", step.name || actionName)
+      );
+
+      if (step.action === "wait") {
+        const secs = Math.max(0, Number(step.params.seconds) || 0);
+        const end = Date.now() + secs * 1000;
+        while (Date.now() < end) {
+          if (state.running !== run) return;
+          await sleep(Math.min(200, Math.max(0, end - Date.now())));
+        }
+        continue;
+      }
+
+      if (step.action === "clickText") {
+        if (!step.params.selector) {
+          failRun(run, i, t("runReasonNoSelector"));
+          return;
+        }
+        const ok = await clickInWebview(wv, step.params.selector);
+        if (state.running !== run) return;
+        if (!ok) {
+          failRun(run, i, t("runReasonNotFound"));
+          return;
+        }
+        await sleep(400);
+        continue;
+      }
+
+      failRun(run, i, t("runReasonUnsupported"));
+      return;
+    }
+
+    if (state.running !== run) return;
+    state.running = null;
+    showRunBar(t("runDone"));
+    setTimeout(function () {
+      if (state.running) return;
+      restoreAfterRun();
+    }, 1400);
   }
 
   // ---------- Element picker (pick a button from the Rubika page) ----------
@@ -978,9 +1160,13 @@
   renderAll();
 
   document.addEventListener("keydown", function (e) {
-    if (e.key === "Escape" && state.picking) {
+    if (e.key !== "Escape") return;
+    if (state.picking) {
       e.preventDefault();
       cancelPicking();
+    } else if (state.running) {
+      e.preventDefault();
+      cancelRun();
     }
   });
 })();
