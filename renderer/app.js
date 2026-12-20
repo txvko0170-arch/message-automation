@@ -2,24 +2,20 @@
 (function () {
   const I18N = window.OMNI_I18N;
   const ICONS = window.OMNI_ICONS;
-  const APP_VERSION = "0.4.0";
+  const APP_VERSION = "0.5.0";
   const LANG_KEY = "omni.language";
   const RUBIKA_ACCOUNTS_KEY = "omni.rubika.accounts";
   const RUBIKA_ACTIVE_KEY = "omni.rubika.active";
   const AUTOMATIONS_KEY = "omni.rubika.automations";
+  const CONTACT_LISTS_KEY = "omni.rubika.contactLists";
   const RUBIKA_URL = "https://web.rubika.ir/";
 
   const AUTOMATION_ACTIONS = [
-    { id: "sendMessage", params: ["chat", "message"] },
-    { id: "openChat", params: ["chat"] },
     { id: "clickText", params: ["selector"] },
     { id: "wait", params: ["seconds"] }
   ];
 
   const PARAM_FIELDS = {
-    chat: { label: "paramChat", placeholder: "paramChatPlaceholder", type: "text" },
-    message: { label: "paramMessage", placeholder: "paramMessagePlaceholder", type: "textarea" },
-    text: { label: "paramText", placeholder: "paramTextPlaceholder", type: "text" },
     selector: { label: "paramSelector", placeholder: "paramSelectorPlaceholder", type: "text" },
     seconds: { label: "paramSeconds", placeholder: "", type: "number" }
   };
@@ -42,7 +38,13 @@
     editingAutomationId: null,
     automations: [],
     picking: null,
-    running: null
+    running: null,
+    contactLists: [],
+    contactsOpen: false,
+    editingListId: null,
+    editingCategoryId: null,
+    importing: null,
+    contactPicker: null
   };
 
   // ---------- Helpers ----------
@@ -204,10 +206,32 @@
 
   function loadAutomations() {
     const list = loadJson(AUTOMATIONS_KEY, []);
+    const actionIds = AUTOMATION_ACTIONS.map(function (a) { return a.id; });
     state.automations = Array.isArray(list)
-      ? list.filter(function (a) {
-          return a && a.id && typeof a.name === "string" && Array.isArray(a.steps);
-        })
+      ? list
+          .filter(function (a) {
+            return a && a.id && typeof a.name === "string" && Array.isArray(a.steps);
+          })
+          .map(function (a) {
+            const steps = a.steps
+              .filter(function (s) { return s && s.id; })
+              .map(function (s) {
+                const action = actionIds.indexOf(s.action) >= 0 ? s.action : actionIds[0];
+                const params = defaultParams(action);
+                if (action === s.action && s.params && typeof s.params === "object") {
+                  Object.keys(params).forEach(function (k) {
+                    if (typeof s.params[k] === "string") params[k] = s.params[k];
+                  });
+                }
+                return {
+                  id: s.id,
+                  name: typeof s.name === "string" ? s.name : "",
+                  action: action,
+                  params: params
+                };
+              });
+            return { id: a.id, name: a.name, steps: steps };
+          })
       : [];
   }
 
@@ -267,6 +291,153 @@
     refreshDevPanel();
   }
 
+  // ---------- Contact lists ----------
+
+  function normalizeContact(raw) {
+    if (!raw || typeof raw !== "object") return null;
+    const name = String(raw.name || "").replace(/\s+/g, " ").trim();
+    if (!name) return null;
+    return {
+      id: raw.id ? String(raw.id) : makeId("u"),
+      name: name.slice(0, 120),
+      username: String(raw.username || "").replace(/^@+/, "").trim().slice(0, 80),
+      phone: String(raw.phone || "").trim().slice(0, 40)
+    };
+  }
+
+  function contactKey(c) {
+    return String((c && (c.username || c.phone || c.name)) || "").trim().toLowerCase();
+  }
+
+  function contactSubtitle(c) {
+    if (c.username) return "@" + c.username;
+    if (c.phone) return c.phone;
+    return "";
+  }
+
+  function loadContactLists() {
+    const raw = loadJson(CONTACT_LISTS_KEY, []);
+    const lists = Array.isArray(raw) ? raw : [];
+    state.contactLists = lists
+      .filter(function (l) { return l && l.id && typeof l.name === "string"; })
+      .map(function (l) {
+        const cats = Array.isArray(l.categories) ? l.categories : [];
+        return {
+          id: l.id,
+          name: l.name,
+          categories: cats
+            .filter(function (c) { return c && c.id && typeof c.name === "string"; })
+            .map(function (c) {
+              const contacts = Array.isArray(c.contacts) ? c.contacts : [];
+              return {
+                id: c.id,
+                name: c.name,
+                contacts: contacts.map(normalizeContact).filter(Boolean)
+              };
+            })
+        };
+      });
+  }
+
+  function saveContactLists() {
+    saveJson(CONTACT_LISTS_KEY, state.contactLists);
+  }
+
+  function currentContactList() {
+    return (
+      state.contactLists.find(function (l) { return l.id === state.editingListId; }) || null
+    );
+  }
+
+  function currentCategory() {
+    const list = currentContactList();
+    if (!list) return null;
+    return list.categories.find(function (c) { return c.id === state.editingCategoryId; }) || null;
+  }
+
+  function listContactCount(list) {
+    return list.categories.reduce(function (sum, c) { return sum + c.contacts.length; }, 0);
+  }
+
+  function createContactList(rawName) {
+    const name = String(rawName || "").trim() || t("listWord") + " " + (state.contactLists.length + 1);
+    const list = { id: makeId("l"), name: name, categories: [] };
+    state.contactLists.push(list);
+    saveContactLists();
+    state.contactsOpen = true;
+    state.editingListId = list.id;
+    state.editingCategoryId = null;
+    state.contactPicker = null;
+    refreshDevPanel();
+  }
+
+  function deleteContactList(id) {
+    const list = state.contactLists.find(function (l) { return l.id === id; });
+    if (!list) return;
+    if (!window.confirm(t("deleteListConfirm").replace("{name}", list.name))) return;
+    state.contactLists = state.contactLists.filter(function (l) { return l.id !== id; });
+    if (state.editingListId === id) {
+      state.editingListId = null;
+      state.editingCategoryId = null;
+      state.contactPicker = null;
+    }
+    saveContactLists();
+    refreshDevPanel();
+  }
+
+  function createCategory(rawName) {
+    const list = currentContactList();
+    if (!list) return;
+    const name = String(rawName || "").trim() || t("categoryWord") + " " + (list.categories.length + 1);
+    list.categories.push({ id: makeId("c"), name: name, contacts: [] });
+    saveContactLists();
+    refreshDevPanel();
+  }
+
+  function deleteCategory(catId) {
+    const list = currentContactList();
+    if (!list) return;
+    const cat = list.categories.find(function (c) { return c.id === catId; });
+    if (!cat) return;
+    if (!window.confirm(t("deleteCategoryConfirm").replace("{name}", cat.name))) return;
+    list.categories = list.categories.filter(function (c) { return c.id !== catId; });
+    if (state.editingCategoryId === catId) {
+      state.editingCategoryId = null;
+      state.contactPicker = null;
+    }
+    saveContactLists();
+    refreshDevPanel();
+  }
+
+  function categoryHasContact(cat, contact) {
+    const key = contactKey(contact);
+    return cat.contacts.some(function (c) { return contactKey(c) === key; });
+  }
+
+  function addContactsToCategory(cat, rawList) {
+    const existing = {};
+    cat.contacts.forEach(function (c) { existing[contactKey(c)] = true; });
+    let added = 0;
+    (rawList || []).forEach(function (raw) {
+      const contact = normalizeContact(raw);
+      if (!contact) return;
+      const key = contactKey(contact);
+      if (!key || existing[key]) return;
+      existing[key] = true;
+      cat.contacts.push(contact);
+      added++;
+    });
+    if (added) saveContactLists();
+    return added;
+  }
+
+  function deleteContact(cat, contactId) {
+    if (!cat) return;
+    cat.contacts = cat.contacts.filter(function (c) { return c.id !== contactId; });
+    saveContactLists();
+    refreshDevPanel();
+  }
+
   // ---------- Rendering ----------
 
   function applyDocumentLanguage() {
@@ -305,10 +476,13 @@
     const content = document.getElementById("content");
     content.classList.toggle("fill", state.view === "rubika");
 
-    // A full re-render removes the webview and the pick bar.
+    // A full re-render removes the webview and the pick bars.
     state.picking = null;
     state.running = null;
+    state.importing = null;
+    state.contactPicker = null;
     hideRunBar();
+    hideImportBar();
 
     if (state.view === "settings") {
       content.innerHTML = renderSettings();
@@ -566,6 +740,11 @@
       state.devOpen = false;
       state.automationOpen = false;
       state.editingAutomationId = null;
+      state.contactsOpen = false;
+      state.editingListId = null;
+      state.editingCategoryId = null;
+      state.contactPicker = null;
+      if (state.importing) cancelContactImport();
       const devBtn = document.getElementById("rubika-dev-btn");
       if (devBtn) devBtn.classList.remove("active");
       refreshDevPanel();
@@ -588,6 +767,11 @@
     if (!open) {
       state.automationOpen = false;
       state.editingAutomationId = null;
+      state.contactsOpen = false;
+      state.editingListId = null;
+      state.editingCategoryId = null;
+      state.contactPicker = null;
+      if (state.importing) cancelContactImport();
     } else {
       state.managerOpen = false;
       const managerBtn = document.getElementById("rubika-manage-btn");
@@ -606,9 +790,18 @@
 
   function renderDevPanel() {
     if (!state.devOpen) return "";
+    if (state.contactsOpen) {
+      if (state.editingCategoryId) return renderCategoryView();
+      if (state.editingListId) return renderListView();
+      return renderContactsLists();
+    }
     const auto = currentAutomation();
     if (state.automationOpen && auto) return renderAutomationEditor(auto);
     if (state.automationOpen) return renderAutomationList();
+    return renderDevHome();
+  }
+
+  function renderDevHome() {
     return `
       <div class="dev-wrap">
         <div class="dev-head">
@@ -626,6 +819,155 @@
           </div>
           <button type="button" class="primary-btn" id="enter-automation">${t("enterAutomation")}</button>
         </div>
+        <div class="dev-section">
+          <span class="dev-section-icon">${ICONS.contacts}</span>
+          <div class="dev-section-main">
+            <div class="label">${t("contactsList")}</div>
+            <div class="hint">${t("contactsModeHint")}</div>
+          </div>
+          <button type="button" class="primary-btn" id="enter-contacts">${t("enterContacts")}</button>
+        </div>
+      </div>`;
+  }
+
+  function renderContactsLists() {
+    const lists = state.contactLists;
+    return `
+      <div class="dev-wrap">
+        <div class="dev-head">
+          <div>
+            <div class="manager-title">${t("contactsList")}</div>
+            <div class="manager-sub">${t("contactsModeHint")}</div>
+          </div>
+          <button type="button" class="row-btn" id="contacts-back-dev">${t("back")}</button>
+        </div>
+        <form class="auto-create" id="new-contact-list-form">
+          <input type="text" id="new-contact-list-name" maxlength="60" placeholder="${t("listNamePlaceholder")}" autocomplete="off" />
+          <button type="submit" class="primary-btn">+ ${t("newList")}</button>
+        </form>
+        ${lists.length === 0
+          ? `<div class="auto-empty">${t("noLists")}</div>`
+          : `<div class="auto-list">
+              ${lists.map(function (l) {
+                return `
+                <div class="automation-row" data-open-list="${l.id}" role="button" tabindex="0">
+                  <span class="automation-icon">${ICONS.contacts}</span>
+                  <div class="account-row-main">
+                    <div class="account-row-name">${escapeHtml(l.name)}</div>
+                    <div class="account-row-tag">${t("categoryCount").replace("{count}", l.categories.length)} · ${t("contactCount").replace("{count}", listContactCount(l))}</div>
+                  </div>
+                  <button type="button" class="row-btn danger" data-delete-list="${l.id}">${t("deleteAccount")}</button>
+                </div>`;
+              }).join("")}
+            </div>`}
+      </div>`;
+  }
+
+  function renderListView() {
+    const list = currentContactList();
+    if (!list) return renderContactsLists();
+    return `
+      <div class="dev-wrap">
+        <div class="dev-head">
+          <div>
+            <div class="manager-title">${escapeHtml(list.name)}</div>
+            <div class="manager-sub">${t("categoryCount").replace("{count}", list.categories.length)} · ${t("contactCount").replace("{count}", listContactCount(list))} · ${t("autoSaved")}</div>
+          </div>
+          <button type="button" class="row-btn" id="list-back-lists">${t("back")}</button>
+        </div>
+        <form class="auto-create" id="new-category-form">
+          <input type="text" id="new-category-name" maxlength="60" placeholder="${t("categoryNamePlaceholder")}" autocomplete="off" />
+          <button type="submit" class="primary-btn">+ ${t("newCategory")}</button>
+        </form>
+        ${list.categories.length === 0
+          ? `<div class="auto-empty">${t("noCategories")}</div>`
+          : `<div class="auto-list">
+              ${list.categories.map(function (c) {
+                return `
+                <div class="automation-row" data-open-category="${c.id}" role="button" tabindex="0">
+                  <span class="automation-icon">${ICONS.folder}</span>
+                  <div class="account-row-main">
+                    <div class="account-row-name">${escapeHtml(c.name)}</div>
+                    <div class="account-row-tag">${t("contactCount").replace("{count}", c.contacts.length)}</div>
+                  </div>
+                  <button type="button" class="row-btn danger" data-delete-category="${c.id}">${t("deleteAccount")}</button>
+                </div>`;
+              }).join("")}
+            </div>`}
+      </div>`;
+  }
+
+  function renderCategoryView() {
+    const list = currentContactList();
+    const cat = currentCategory();
+    if (!list || !cat) return renderListView();
+    const picker = state.contactPicker && state.contactPicker.categoryId === cat.id ? state.contactPicker : null;
+    if (picker) return renderContactPicker(cat, picker);
+    return `
+      <div class="dev-wrap">
+        <div class="dev-head">
+          <div>
+            <div class="manager-title">${escapeHtml(cat.name)}</div>
+            <div class="manager-sub">${escapeHtml(list.name)} · ${t("contactCount").replace("{count}", cat.contacts.length)} · ${t("autoSaved")}</div>
+          </div>
+          <div class="dev-head-actions">
+            <button type="button" class="primary-btn" id="import-contacts-btn">${t("importFromRubika")}</button>
+            <button type="button" class="row-btn" id="category-back-list">${t("back")}</button>
+          </div>
+        </div>
+        ${cat.contacts.length === 0
+          ? `<div class="auto-empty">${t("noContacts")}</div>`
+          : `<div class="auto-list">
+              ${cat.contacts.map(function (c) {
+                const sub = contactSubtitle(c);
+                return `
+                <div class="contact-row">
+                  <span class="account-avatar small">${escapeHtml(initialOf(c.name))}</span>
+                  <div class="account-row-main">
+                    <div class="account-row-name">${escapeHtml(c.name)}</div>
+                    ${sub ? `<div class="account-row-tag">${escapeHtml(sub)}</div>` : ""}
+                  </div>
+                  <button type="button" class="row-btn danger" data-delete-contact="${c.id}">${t("deleteAccount")}</button>
+                </div>`;
+              }).join("")}
+            </div>`}
+      </div>`;
+  }
+
+  function renderContactPicker(cat, picker) {
+    return `
+      <div class="dev-wrap">
+        <div class="dev-head">
+          <div>
+            <div class="manager-title">${t("importSelectTitle")}</div>
+            <div class="manager-sub">${escapeHtml(cat.name)} · ${t("contactCount").replace("{count}", picker.contacts.length)}</div>
+          </div>
+          <button type="button" class="row-btn" id="contact-pick-cancel">${t("cancel")}</button>
+        </div>
+        <div class="contact-pick-tools">
+          <input type="search" id="contact-pick-search" placeholder="${t("importSearchPlaceholder")}" autocomplete="off" />
+          <button type="button" class="row-btn" id="contact-pick-all">${t("importSelectAll")}</button>
+          <button type="button" class="row-btn" id="contact-pick-none">${t("importClearAll")}</button>
+        </div>
+        <div class="auto-list" id="contact-pick-list">
+          ${picker.contacts.map(function (c, i) {
+            const already = categoryHasContact(cat, c);
+            const sub = contactSubtitle(c);
+            const searchText = (c.name + " " + (c.username || "") + " " + (c.phone || "")).toLowerCase();
+            return `
+            <label class="contact-pick-row${already ? " already" : ""}" data-pick-row data-search="${escapeHtml(searchText)}">
+              <input type="checkbox" data-contact-pick="${i}"${already ? " disabled" : ""} />
+              <span class="account-avatar small">${escapeHtml(initialOf(c.name))}</span>
+              <span class="contact-pick-main">
+                <span class="account-row-name">${escapeHtml(c.name)}</span>
+                ${sub ? `<span class="account-row-tag">${escapeHtml(sub)}</span>` : ""}
+              </span>
+              ${already ? `<span class="picked-note">${t("importAlready")}</span>` : ""}
+            </label>`;
+          }).join("")}
+        </div>
+        <div class="auto-empty" id="contact-pick-empty" hidden>${t("noContactResults")}</div>
+        <button type="button" class="primary-btn import-add-btn" id="contact-pick-add" disabled>${t("importAddSelected").replace("{count}", 0)}</button>
       </div>`;
   }
 
@@ -751,6 +1093,21 @@
     const enterBtn = dev.querySelector("#enter-automation");
     if (enterBtn) enterBtn.addEventListener("click", function () {
       state.automationOpen = true;
+      state.contactsOpen = false;
+      state.editingListId = null;
+      state.editingCategoryId = null;
+      state.contactPicker = null;
+      refreshDevPanel();
+    });
+
+    const enterContacts = dev.querySelector("#enter-contacts");
+    if (enterContacts) enterContacts.addEventListener("click", function () {
+      state.contactsOpen = true;
+      state.automationOpen = false;
+      state.editingAutomationId = null;
+      state.editingListId = null;
+      state.editingCategoryId = null;
+      state.contactPicker = null;
       refreshDevPanel();
     });
 
@@ -798,6 +1155,150 @@
     });
 
     if (state.editingAutomationId) bindAutomationEditor(dev);
+    if (state.contactsOpen) bindContactsPanel(dev);
+  }
+
+  function updatePickCount(dev, picker) {
+    const count = picker.contacts.filter(function (_c, i) { return picker.selected[i]; }).length;
+    const btn = dev.querySelector("#contact-pick-add");
+    if (!btn) return;
+    btn.textContent = t("importAddSelected").replace("{count}", count);
+    btn.disabled = count === 0;
+  }
+
+  function bindContactsPanel(dev) {
+    const backDev = dev.querySelector("#contacts-back-dev");
+    if (backDev) backDev.addEventListener("click", function () {
+      state.contactsOpen = false;
+      state.editingListId = null;
+      state.editingCategoryId = null;
+      state.contactPicker = null;
+      refreshDevPanel();
+    });
+
+    const listForm = dev.querySelector("#new-contact-list-form");
+    if (listForm) listForm.addEventListener("submit", function (e) {
+      e.preventDefault();
+      const input = dev.querySelector("#new-contact-list-name");
+      createContactList(input ? input.value : "");
+    });
+
+    dev.querySelectorAll("[data-open-list]").forEach(function (row) {
+      row.addEventListener("click", function (e) {
+        if (e.target.closest("[data-delete-list]")) return;
+        state.editingListId = row.dataset.openList;
+        state.editingCategoryId = null;
+        state.contactPicker = null;
+        refreshDevPanel();
+      });
+    });
+
+    dev.querySelectorAll("[data-delete-list]").forEach(function (btn) {
+      btn.addEventListener("click", function (e) {
+        e.stopPropagation();
+        deleteContactList(btn.dataset.deleteList);
+      });
+    });
+
+    const backLists = dev.querySelector("#list-back-lists");
+    if (backLists) backLists.addEventListener("click", function () {
+      state.editingListId = null;
+      state.editingCategoryId = null;
+      state.contactPicker = null;
+      refreshDevPanel();
+    });
+
+    const catForm = dev.querySelector("#new-category-form");
+    if (catForm) catForm.addEventListener("submit", function (e) {
+      e.preventDefault();
+      const input = dev.querySelector("#new-category-name");
+      createCategory(input ? input.value : "");
+    });
+
+    dev.querySelectorAll("[data-open-category]").forEach(function (row) {
+      row.addEventListener("click", function (e) {
+        if (e.target.closest("[data-delete-category]")) return;
+        state.editingCategoryId = row.dataset.openCategory;
+        state.contactPicker = null;
+        refreshDevPanel();
+      });
+    });
+
+    dev.querySelectorAll("[data-delete-category]").forEach(function (btn) {
+      btn.addEventListener("click", function (e) {
+        e.stopPropagation();
+        deleteCategory(btn.dataset.deleteCategory);
+      });
+    });
+
+    const backList = dev.querySelector("#category-back-list");
+    if (backList) backList.addEventListener("click", function () {
+      state.editingCategoryId = null;
+      state.contactPicker = null;
+      refreshDevPanel();
+    });
+
+    const importBtn = dev.querySelector("#import-contacts-btn");
+    if (importBtn) importBtn.addEventListener("click", startContactImport);
+
+    dev.querySelectorAll("[data-delete-contact]").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        deleteContact(currentCategory(), btn.dataset.deleteContact);
+      });
+    });
+
+    const picker = state.contactPicker;
+    if (!picker) return;
+
+    const cancel = dev.querySelector("#contact-pick-cancel");
+    if (cancel) cancel.addEventListener("click", function () {
+      state.contactPicker = null;
+      refreshDevPanel();
+    });
+
+    const search = dev.querySelector("#contact-pick-search");
+    if (search) search.addEventListener("input", function () {
+      const q = String(search.value || "").trim().toLowerCase();
+      let visible = 0;
+      dev.querySelectorAll("[data-pick-row]").forEach(function (row) {
+        const hide = !!q && row.dataset.search.indexOf(q) === -1;
+        row.hidden = hide;
+        if (!hide) visible++;
+      });
+      const empty = dev.querySelector("#contact-pick-empty");
+      if (empty) empty.hidden = visible !== 0;
+    });
+
+    const setAll = function (checked) {
+      dev.querySelectorAll("[data-contact-pick]").forEach(function (box) {
+        if (box.disabled) return;
+        box.checked = checked;
+        picker.selected[box.dataset.contactPick] = checked;
+      });
+      updatePickCount(dev, picker);
+    };
+    const allBtn = dev.querySelector("#contact-pick-all");
+    if (allBtn) allBtn.addEventListener("click", function () { setAll(true); });
+    const noneBtn = dev.querySelector("#contact-pick-none");
+    if (noneBtn) noneBtn.addEventListener("click", function () { setAll(false); });
+
+    dev.querySelectorAll("[data-contact-pick]").forEach(function (box) {
+      box.addEventListener("change", function () {
+        picker.selected[box.dataset.contactPick] = box.checked;
+        updatePickCount(dev, picker);
+      });
+    });
+
+    const addBtn = dev.querySelector("#contact-pick-add");
+    if (addBtn) addBtn.addEventListener("click", function () {
+      const cat = currentCategory();
+      if (!cat || cat.id !== picker.categoryId) return;
+      const chosen = picker.contacts.filter(function (_c, i) { return !!picker.selected[i]; });
+      if (!chosen.length) return;
+      addContactsToCategory(cat, chosen);
+      state.contactPicker = null;
+      refreshDevPanel();
+    });
   }
 
   function bindAutomationEditor(dev) {
@@ -809,7 +1310,7 @@
 
     const addBtn = dev.querySelector("#add-step-btn");
     if (addBtn) addBtn.addEventListener("click", function () {
-      auto.steps.push({ id: makeId("s"), name: "", action: "sendMessage", params: defaultParams("sendMessage") });
+      auto.steps.push({ id: makeId("s"), name: "", action: "clickText", params: defaultParams("clickText") });
       saveAutomations();
       refreshDevPanel();
     });
@@ -1010,6 +1511,134 @@
     }, 1400);
   }
 
+  // ---------- Import contacts from the Rubika page ----------
+
+  function hideImportBar() {
+    const bar = document.getElementById("contact-import-bar");
+    if (bar) bar.remove();
+  }
+
+  function showImportBar() {
+    const body = document.querySelector(".channel-body");
+    if (!body) return;
+    let bar = document.getElementById("contact-import-bar");
+    if (!bar) {
+      bar = document.createElement("div");
+      bar.id = "contact-import-bar";
+      bar.className = "pick-bar import-bar";
+      bar.innerHTML =
+        `<span class="pick-bar-dot"></span><span class="pick-bar-text" id="import-bar-text"></span>` +
+        `<button type="button" class="primary-btn" id="import-grab">${t("importGrab")}</button>` +
+        `<button type="button" class="row-btn" id="import-cancel">${t("cancel")}</button>`;
+      body.appendChild(bar);
+      bar.querySelector("#import-grab").addEventListener("click", grabContacts);
+      bar.querySelector("#import-cancel").addEventListener("click", cancelContactImport);
+    }
+    const txt = bar.querySelector("#import-bar-text");
+    if (txt) txt.textContent = t("importBarHint");
+  }
+
+  function startContactImport() {
+    if (state.importing) return;
+    if (!isDesktop()) {
+      window.alert(t("importDesktopOnly"));
+      return;
+    }
+    const cat = currentCategory();
+    if (!cat) return;
+    if (state.picking) cancelPicking();
+    let wv = rubikaWebview();
+    if (!wv) {
+      mountRubikaWebview();
+      wv = rubikaWebview();
+    }
+    if (!wv) return;
+
+    state.importing = { categoryId: cat.id, busy: false };
+    const body = document.querySelector(".channel-body");
+    if (body) {
+      body.classList.remove("dev-open", "manager-open");
+      body.classList.add("importing");
+    }
+    showImportBar();
+  }
+
+  async function grabContacts() {
+    const session = state.importing;
+    if (!session || session.busy) return;
+    const wv = rubikaWebview();
+    if (!wv) {
+      cancelContactImport();
+      return;
+    }
+    session.busy = true;
+    const grabBtn = document.getElementById("import-grab");
+    const barText = document.getElementById("import-bar-text");
+    if (grabBtn) grabBtn.disabled = true;
+    if (barText) barText.textContent = t("importReading");
+
+    await whenWebviewReady(wv);
+    if (state.importing !== session) return;
+
+    const fn = window.omniExtractContacts;
+    if (typeof fn !== "function") {
+      finishContactImport(null);
+      return;
+    }
+    let result = null;
+    try {
+      result = await wv.executeJavaScript("(" + fn.toString() + ")()", true);
+    } catch (e) {
+      result = null;
+    }
+    if (state.importing !== session) return;
+    finishContactImport(result);
+  }
+
+  function endContactImport() {
+    state.importing = null;
+    const body = document.querySelector(".channel-body");
+    if (body) {
+      body.classList.remove("importing");
+      if (state.devOpen) body.classList.add("dev-open");
+    }
+    hideImportBar();
+  }
+
+  function cancelContactImport() {
+    if (!state.importing) return;
+    endContactImport();
+    if (state.devOpen) refreshDevPanel();
+  }
+
+  function finishContactImport(result) {
+    if (!state.importing) return;
+    const session = state.importing;
+    endContactImport();
+
+    const contacts =
+      result && result.ok && Array.isArray(result.contacts)
+        ? result.contacts.map(normalizeContact).filter(Boolean)
+        : [];
+    if (!result) {
+      window.alert(t("importFailed"));
+      if (state.devOpen) refreshDevPanel();
+      return;
+    }
+    if (!contacts.length) {
+      window.alert(t("importNoContacts"));
+      if (state.devOpen) refreshDevPanel();
+      return;
+    }
+    const cat = currentCategory();
+    if (!cat || cat.id !== session.categoryId) {
+      if (state.devOpen) refreshDevPanel();
+      return;
+    }
+    state.contactPicker = { categoryId: cat.id, contacts: contacts, selected: {} };
+    if (state.devOpen) refreshDevPanel();
+  }
+
   // ---------- Element picker (pick a button from the Rubika page) ----------
 
   function rubikaWebview() {
@@ -1150,6 +1779,10 @@
       state.devOpen = false;
       state.automationOpen = false;
       state.editingAutomationId = null;
+      state.contactsOpen = false;
+      state.editingListId = null;
+      state.editingCategoryId = null;
+      state.contactPicker = null;
     }
     renderSidebar();
     renderContent();
@@ -1157,6 +1790,7 @@
 
   loadRubikaAccounts();
   loadAutomations();
+  loadContactLists();
   renderAll();
 
   document.addEventListener("keydown", function (e) {
@@ -1164,6 +1798,9 @@
     if (state.picking) {
       e.preventDefault();
       cancelPicking();
+    } else if (state.importing) {
+      e.preventDefault();
+      cancelContactImport();
     } else if (state.running) {
       e.preventDefault();
       cancelRun();

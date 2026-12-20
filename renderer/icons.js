@@ -40,6 +40,17 @@ window.OMNI_ICONS = {
     <svg viewBox="0 0 24 24" aria-hidden="true" fill="currentColor">
       <path d="M8 5.3v13.4a1 1 0 0 0 1.53.85l10.6-6.7a1 1 0 0 0 0-1.7L9.53 4.45A1 1 0 0 0 8 5.3z"/>
     </svg>`,
+  contacts: `
+    <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+      <circle cx="9" cy="8" r="3.2"/>
+      <path d="M3.5 19c.6-3.1 2.8-5 5.5-5s4.9 1.9 5.5 5"/>
+      <path d="M16 5.3a3 3 0 0 1 0 5.4"/>
+      <path d="M17.5 14.3c1.6.6 2.7 2.1 3 4.2"/>
+    </svg>`,
+  folder: `
+    <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M3.5 7.5a2 2 0 0 1 2-2h4l2 2.2h7a2 2 0 0 1 2 2v7.8a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/>
+    </svg>`,
   gear: `
     <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
       <circle cx="12" cy="12" r="3.2"/>

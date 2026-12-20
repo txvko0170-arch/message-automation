@@ -311,8 +311,24 @@ body {
 }
 
 .channel-body.picking .dev-area,
-.channel-body.running .dev-area {
+.channel-body.running .dev-area,
+.channel-body.importing .dev-area {
   display: none;
+}
+
+.import-bar {
+  border-color: #35c46b;
+  border-radius: 16px;
+}
+
+.import-bar .pick-bar-dot {
+  background: #35c46b;
+  animation: none;
+}
+
+.import-bar .pick-bar-text {
+  white-space: normal;
+  max-width: 420px;
 }
 
 .run-bar {
@@ -783,8 +799,94 @@ body {
 .dev-head-actions {
   display: flex;
   align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
   gap: 8px;
   flex-shrink: 0;
+}
+
+.contact-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--panel);
+}
+
+.contact-pick-tools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.contact-pick-tools input[type="search"] {
+  flex: 1;
+  min-width: 0;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  color: var(--text);
+  padding: 8px 12px;
+  font: inherit;
+  font-size: 13px;
+  user-select: text;
+}
+
+.contact-pick-tools input[type="search"]:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+.contact-pick-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--panel);
+  cursor: pointer;
+}
+
+.contact-pick-row:hover {
+  border-color: var(--accent);
+}
+
+.contact-pick-row[hidden] {
+  display: none;
+}
+
+.contact-pick-row.already {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.contact-pick-row input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--accent);
+  flex-shrink: 0;
+  cursor: pointer;
+}
+
+.contact-pick-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.import-add-btn {
+  align-self: flex-start;
+  padding: 10px 20px;
+}
+
+.primary-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 
 .picked-note {
