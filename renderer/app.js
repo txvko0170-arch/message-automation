@@ -2,7 +2,7 @@
 (function () {
   const I18N = window.OMNI_I18N;
   const ICONS = window.OMNI_ICONS;
-  const APP_VERSION = "0.3.0";
+  const APP_VERSION = "0.3.1";
   const LANG_KEY = "omni.language";
   const RUBIKA_ACCOUNTS_KEY = "omni.rubika.accounts";
   const RUBIKA_ACTIVE_KEY = "omni.rubika.active";
@@ -12,7 +12,7 @@
   const AUTOMATION_ACTIONS = [
     { id: "sendMessage", params: ["chat", "message"] },
     { id: "openChat", params: ["chat"] },
-    { id: "clickText", params: ["text"] },
+    { id: "clickText", params: ["selector"] },
     { id: "wait", params: ["seconds"] }
   ];
 
@@ -20,6 +20,7 @@
     chat: { label: "paramChat", placeholder: "paramChatPlaceholder", type: "text" },
     message: { label: "paramMessage", placeholder: "paramMessagePlaceholder", type: "textarea" },
     text: { label: "paramText", placeholder: "paramTextPlaceholder", type: "text" },
+    selector: { label: "paramSelector", placeholder: "paramSelectorPlaceholder", type: "text" },
     seconds: { label: "paramSeconds", placeholder: "", type: "number" }
   };
 
@@ -39,7 +40,8 @@
     devOpen: false,
     automationOpen: false,
     editingAutomationId: null,
-    automations: []
+    automations: [],
+    picking: null
   };
 
   // ---------- Helpers ----------
@@ -302,6 +304,9 @@
     const content = document.getElementById("content");
     content.classList.toggle("fill", state.view === "rubika");
 
+    // A full re-render removes the webview and the pick bar.
+    state.picking = null;
+
     if (state.view === "settings") {
       content.innerHTML = renderSettings();
       content.querySelectorAll("[data-lang]").forEach(function (btn) {
@@ -552,6 +557,7 @@
   }
 
   function toggleManager() {
+    if (state.picking) cancelPicking();
     state.managerOpen = !state.managerOpen;
     if (state.managerOpen) {
       state.devOpen = false;
@@ -574,6 +580,7 @@
   // ---------- Developer mode / automation mode ----------
 
   function setDevOpen(open) {
+    if (state.picking) cancelPicking();
     state.devOpen = open;
     if (!open) {
       state.automationOpen = false;
@@ -655,6 +662,20 @@
     return actionMeta(step.action).params.map(function (key) {
       const field = PARAM_FIELDS[key];
       const value = escapeHtml(step.params[key] || "");
+      if (key === "selector") {
+        const note = step.params.label
+          ? `<span class="picked-note">${t("pickedElement").replace("{text}", escapeHtml(step.params.label))}</span>`
+          : `<span class="picked-note muted">${t("pickEmptyHint")}</span>`;
+        return `
+          <div class="field">
+            <span>${t(field.label)}</span>
+            <div class="pick-row">
+              <input type="text" data-param="selector" value="${value}" placeholder="${t(field.placeholder)}" dir="ltr" spellcheck="false" />
+              <button type="button" class="pick-btn" data-pick-step title="${t("pickElement")}" aria-label="${t("pickElement")}">${ICONS.pick}<span>${t("pickElement")}</span></button>
+            </div>
+            ${note}
+          </div>`;
+      }
       if (field.type === "textarea") {
         return `<label class="field"><span>${t(field.label)}</span><textarea rows="2" data-param="${key}" placeholder="${t(field.placeholder)}">${value}</textarea></label>`;
       }
@@ -791,6 +812,9 @@
         });
       });
 
+      const pickBtn = card.querySelector("[data-pick-step]");
+      if (pickBtn) pickBtn.addEventListener("click", function () { startPicking(step); });
+
       const up = card.querySelector("[data-step-up]");
       if (up) up.addEventListener("click", function () { moveStep(auto, index, -1); });
       const down = card.querySelector("[data-step-down]");
@@ -802,6 +826,133 @@
         refreshDevPanel();
       });
     });
+  }
+
+  // ---------- Element picker (pick a button from the Rubika page) ----------
+
+  function rubikaWebview() {
+    return document.querySelector("#rubika-web webview");
+  }
+
+  function showPickBar() {
+    const body = document.querySelector(".channel-body");
+    if (!body) return;
+    let bar = document.getElementById("pick-bar");
+    if (!bar) {
+      bar = document.createElement("div");
+      bar.id = "pick-bar";
+      bar.className = "pick-bar";
+      bar.innerHTML =
+        `<span class="pick-bar-dot"></span><span class="pick-bar-text">${t("pickHint")}</span>` +
+        `<button type="button" class="row-btn" id="pick-cancel">${t("cancel")}</button>`;
+      body.appendChild(bar);
+      bar.querySelector("#pick-cancel").addEventListener("click", cancelPicking);
+    }
+  }
+
+  function hidePickBar() {
+    const bar = document.getElementById("pick-bar");
+    if (bar) bar.remove();
+  }
+
+  function whenWebviewReady(wv) {
+    return new Promise(function (resolve) {
+      if (typeof wv.isLoading !== "function" || !wv.isLoading()) {
+        resolve();
+        return;
+      }
+      let settled = false;
+      const done = function () {
+        if (settled) return;
+        settled = true;
+        wv.removeEventListener("did-stop-loading", done);
+        clearTimeout(timer);
+        resolve();
+      };
+      const timer = setTimeout(done, 15000);
+      wv.addEventListener("did-stop-loading", done);
+    });
+  }
+
+  function startPicking(step) {
+    if (state.picking) return;
+    if (!isDesktop()) {
+      window.alert(t("pickDesktopOnly"));
+      return;
+    }
+    let wv = rubikaWebview();
+    if (!wv) {
+      mountRubikaWebview();
+      wv = rubikaWebview();
+    }
+    if (!wv) return;
+
+    state.picking = { stepId: step.id };
+    const body = document.querySelector(".channel-body");
+    if (body) {
+      body.classList.remove("dev-open");
+      body.classList.add("picking");
+    }
+    showPickBar();
+
+    whenWebviewReady(wv).then(function () {
+      if (!state.picking || state.picking.stepId !== step.id) return;
+      const fn = window.omniPickElement;
+      if (typeof fn !== "function") {
+        finishPicking(null);
+        return;
+      }
+      let request;
+      try {
+        request = wv.executeJavaScript("(" + fn.toString() + ")()", true);
+      } catch (e) {
+        finishPicking(null);
+        return;
+      }
+      Promise.resolve(request).then(
+        function (result) { finishPicking(result); },
+        function () { finishPicking(null); }
+      );
+    });
+  }
+
+  function cancelPicking() {
+    if (!state.picking) return;
+    const wv = rubikaWebview();
+    if (wv && typeof wv.executeJavaScript === "function") {
+      try {
+        Promise.resolve(
+          wv.executeJavaScript("window.__omniPicker && window.__omniPicker.cancel && window.__omniPicker.cancel()")
+        ).catch(function () {});
+      } catch (e) {}
+    }
+    finishPicking({ cancelled: true });
+  }
+
+  function finishPicking(result) {
+    if (!state.picking) return;
+    const stepId = state.picking.stepId;
+    state.picking = null;
+
+    const body = document.querySelector(".channel-body");
+    if (body) {
+      body.classList.remove("picking");
+      if (state.devOpen) body.classList.add("dev-open");
+    }
+    hidePickBar();
+
+    if (result === null) {
+      window.alert(t("pickFailed"));
+    } else if (result && !result.cancelled && result.selector) {
+      const auto = currentAutomation();
+      const step = auto && auto.steps.find(function (s) { return s.id === stepId; });
+      if (step) {
+        step.params.selector = result.selector;
+        step.params.label = result.label || result.tagName || "";
+        saveAutomations();
+      }
+    }
+    if (state.devOpen) refreshDevPanel();
   }
 
   function renderAll() {
@@ -825,4 +976,11 @@
   loadRubikaAccounts();
   loadAutomations();
   renderAll();
+
+  document.addEventListener("keydown", function (e) {
+    if (e.key === "Escape" && state.picking) {
+      e.preventDefault();
+      cancelPicking();
+    }
+  });
 })();

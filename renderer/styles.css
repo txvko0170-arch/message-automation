@@ -307,6 +307,51 @@ body {
   min-height: 0;
   min-width: 0;
   display: flex;
+  position: relative;
+}
+
+.channel-body.picking .dev-area {
+  display: none;
+}
+
+.pick-bar {
+  position: absolute;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: calc(100% - 32px);
+  background: var(--panel);
+  border: 1px solid var(--accent);
+  border-radius: 999px;
+  padding: 6px 8px;
+  padding-inline-start: 14px;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.4);
+}
+
+.pick-bar-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--accent);
+  flex-shrink: 0;
+  animation: pick-pulse 1s ease-in-out infinite;
+}
+
+.pick-bar-text {
+  font-size: 12.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+@keyframes pick-pulse {
+  50% {
+    opacity: 0.35;
+  }
 }
 
 .webview-wrap {
@@ -659,6 +704,52 @@ body {
 .field textarea:focus {
   outline: none;
   border-color: var(--accent);
+}
+
+.pick-row {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+}
+
+.pick-row input {
+  flex: 1;
+  min-width: 0;
+}
+
+.pick-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid var(--accent);
+  background: var(--accent-soft);
+  color: var(--text);
+  border-radius: 9px;
+  padding: 7px 12px;
+  font: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.pick-btn:hover {
+  background: var(--accent);
+  color: #fff;
+}
+
+.pick-btn svg {
+  width: 16px;
+  height: 16px;
+}
+
+.picked-note {
+  font-size: 11.5px;
+  color: #7ee2a3;
+}
+
+.picked-note.muted {
+  color: var(--muted);
 }
 
 .flow-empty {
