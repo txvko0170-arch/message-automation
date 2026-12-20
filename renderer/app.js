@@ -2,11 +2,26 @@
 (function () {
   const I18N = window.OMNI_I18N;
   const ICONS = window.OMNI_ICONS;
-  const APP_VERSION = "0.2.1";
+  const APP_VERSION = "0.3.0";
   const LANG_KEY = "omni.language";
   const RUBIKA_ACCOUNTS_KEY = "omni.rubika.accounts";
   const RUBIKA_ACTIVE_KEY = "omni.rubika.active";
+  const AUTOMATIONS_KEY = "omni.rubika.automations";
   const RUBIKA_URL = "https://web.rubika.ir/";
+
+  const AUTOMATION_ACTIONS = [
+    { id: "sendMessage", params: ["chat", "message"] },
+    { id: "openChat", params: ["chat"] },
+    { id: "clickText", params: ["text"] },
+    { id: "wait", params: ["seconds"] }
+  ];
+
+  const PARAM_FIELDS = {
+    chat: { label: "paramChat", placeholder: "paramChatPlaceholder", type: "text" },
+    message: { label: "paramMessage", placeholder: "paramMessagePlaceholder", type: "textarea" },
+    text: { label: "paramText", placeholder: "paramTextPlaceholder", type: "text" },
+    seconds: { label: "paramSeconds", placeholder: "", type: "number" }
+  };
 
   const CHANNELS = [
     { id: "rubika", icon: "rubika", textKey: "rubikaPage" },
@@ -20,7 +35,11 @@
     rubikaAccounts: [],
     rubikaActiveId: null,
     rubikaStatus: "loading",
-    managerOpen: false
+    managerOpen: false,
+    devOpen: false,
+    automationOpen: false,
+    editingAutomationId: null,
+    automations: []
   };
 
   // ---------- Helpers ----------
@@ -174,6 +193,77 @@
       });
   }
 
+  // ---------- Automations ----------
+
+  function makeId(prefix) {
+    return prefix + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+  }
+
+  function loadAutomations() {
+    const list = loadJson(AUTOMATIONS_KEY, []);
+    state.automations = Array.isArray(list)
+      ? list.filter(function (a) {
+          return a && a.id && typeof a.name === "string" && Array.isArray(a.steps);
+        })
+      : [];
+  }
+
+  function saveAutomations() {
+    saveJson(AUTOMATIONS_KEY, state.automations);
+  }
+
+  function actionMeta(id) {
+    return AUTOMATION_ACTIONS.find(function (a) { return a.id === id; }) || AUTOMATION_ACTIONS[0];
+  }
+
+  function actionLabelKey(id) {
+    return "action" + id.charAt(0).toUpperCase() + id.slice(1);
+  }
+
+  function defaultParams(actionId) {
+    const params = {};
+    actionMeta(actionId).params.forEach(function (key) {
+      params[key] = key === "seconds" ? "5" : "";
+    });
+    return params;
+  }
+
+  function currentAutomation() {
+    return (
+      state.automations.find(function (a) { return a.id === state.editingAutomationId; }) || null
+    );
+  }
+
+  function createAutomation(rawName) {
+    const name = String(rawName || "").trim() || t("automationWord") + " " + (state.automations.length + 1);
+    const auto = { id: makeId("a"), name: name, steps: [] };
+    state.automations.push(auto);
+    saveAutomations();
+    state.automationOpen = true;
+    state.editingAutomationId = auto.id;
+    refreshDevPanel();
+  }
+
+  function deleteAutomation(id) {
+    const auto = state.automations.find(function (a) { return a.id === id; });
+    if (!auto) return;
+    if (!window.confirm(t("deleteAutomationConfirm").replace("{name}", auto.name))) return;
+    state.automations = state.automations.filter(function (a) { return a.id !== id; });
+    if (state.editingAutomationId === id) state.editingAutomationId = null;
+    saveAutomations();
+    refreshDevPanel();
+  }
+
+  function moveStep(auto, index, delta) {
+    const target = index + delta;
+    if (target < 0 || target >= auto.steps.length) return;
+    const tmp = auto.steps[index];
+    auto.steps[index] = auto.steps[target];
+    auto.steps[target] = tmp;
+    saveAutomations();
+    refreshDevPanel();
+  }
+
   // ---------- Rendering ----------
 
   function applyDocumentLanguage() {
@@ -307,10 +397,14 @@
             <button type="button" class="topbar-btn${state.managerOpen ? " active" : ""}" id="rubika-manage-btn" title="${t("accountManager")}">
               ${ICONS.gear}<span>${t("accountManager")}</span>
             </button>
+            <button type="button" class="topbar-btn icon-only${state.devOpen ? " active" : ""}" id="rubika-dev-btn" title="${t("developerMode")}" aria-label="${t("developerMode")}">
+              ${ICONS.dev}
+            </button>
           </div>
         </header>
-        <div class="channel-body${state.managerOpen ? " manager-open" : ""}">
+        <div class="channel-body${state.managerOpen ? " manager-open" : ""}${state.devOpen ? " dev-open" : ""}">
           <div class="webview-wrap" id="rubika-web"></div>
+          <div class="dev-area" id="rubika-dev">${state.devOpen ? renderDevPanel() : ""}</div>
           <div class="manager-slot" id="rubika-manager-slot">${state.managerOpen ? renderAccountManager() : ""}</div>
         </div>
       </div>`;
@@ -319,6 +413,7 @@
     switcher.addEventListener("change", function () { switchRubikaAccount(switcher.value); });
 
     content.querySelector("#rubika-manage-btn").addEventListener("click", toggleManager);
+    content.querySelector("#rubika-dev-btn").addEventListener("click", function () { setDevOpen(!state.devOpen); });
 
     const retryBtn = content.querySelector("#rubika-retry");
     if (retryBtn) {
@@ -329,6 +424,7 @@
     }
 
     if (state.managerOpen) bindAccountManager();
+    if (state.devOpen) bindDevPanel();
     mountRubikaWebview();
   }
 
@@ -457,11 +553,255 @@
 
   function toggleManager() {
     state.managerOpen = !state.managerOpen;
+    if (state.managerOpen) {
+      state.devOpen = false;
+      state.automationOpen = false;
+      state.editingAutomationId = null;
+      const devBtn = document.getElementById("rubika-dev-btn");
+      if (devBtn) devBtn.classList.remove("active");
+      refreshDevPanel();
+    }
     const body = document.querySelector(".channel-body");
     const btn = document.getElementById("rubika-manage-btn");
-    if (body) body.classList.toggle("manager-open", state.managerOpen);
+    if (body) {
+      body.classList.toggle("manager-open", state.managerOpen);
+      if (state.managerOpen) body.classList.remove("dev-open");
+    }
     if (btn) btn.classList.toggle("active", state.managerOpen);
     refreshAccountManager();
+  }
+
+  // ---------- Developer mode / automation mode ----------
+
+  function setDevOpen(open) {
+    state.devOpen = open;
+    if (!open) {
+      state.automationOpen = false;
+      state.editingAutomationId = null;
+    } else {
+      state.managerOpen = false;
+      const managerBtn = document.getElementById("rubika-manage-btn");
+      if (managerBtn) managerBtn.classList.remove("active");
+      refreshAccountManager();
+    }
+    const body = document.querySelector(".channel-body");
+    if (body) {
+      body.classList.toggle("dev-open", state.devOpen);
+      if (state.devOpen) body.classList.remove("manager-open");
+    }
+    const btn = document.getElementById("rubika-dev-btn");
+    if (btn) btn.classList.toggle("active", state.devOpen);
+    refreshDevPanel();
+  }
+
+  function renderDevPanel() {
+    if (!state.devOpen) return "";
+    const auto = currentAutomation();
+    if (state.automationOpen && auto) return renderAutomationEditor(auto);
+    if (state.automationOpen) return renderAutomationList();
+    return `
+      <div class="dev-wrap">
+        <div class="dev-head">
+          <div>
+            <div class="manager-title">${t("developerMode")}</div>
+            <div class="manager-sub">${t("developerModeHint")}</div>
+          </div>
+          <button type="button" class="icon-btn" id="dev-close" title="${t("close")}" aria-label="${t("close")}">✕</button>
+        </div>
+        <div class="dev-section">
+          <span class="dev-section-icon">${ICONS.dev}</span>
+          <div class="dev-section-main">
+            <div class="label">${t("automationMode")}</div>
+            <div class="hint">${t("automationModeHint")}</div>
+          </div>
+          <button type="button" class="primary-btn" id="enter-automation">${t("enterAutomation")}</button>
+        </div>
+      </div>`;
+  }
+
+  function renderAutomationList() {
+    return `
+      <div class="dev-wrap">
+        <div class="dev-head">
+          <div>
+            <div class="manager-title">${t("automationTitle")}</div>
+            <div class="manager-sub">${t("automationModeHint")}</div>
+          </div>
+          <button type="button" class="row-btn" id="automation-back-dev">${t("back")}</button>
+        </div>
+        <form class="auto-create" id="new-automation-form">
+          <input type="text" id="new-automation-name" maxlength="60" placeholder="${t("automationNamePlaceholder")}" autocomplete="off" />
+          <button type="submit" class="primary-btn">+ ${t("newAutomation")}</button>
+        </form>
+        ${state.automations.length === 0
+          ? `<div class="auto-empty">${t("noAutomations")}</div>`
+          : `<div class="auto-list">
+              ${state.automations.map(function (a) {
+                return `
+                <div class="automation-row" data-open-automation="${a.id}" role="button" tabindex="0">
+                  <span class="automation-icon">${ICONS.dev}</span>
+                  <div class="account-row-main">
+                    <div class="account-row-name">${escapeHtml(a.name)}</div>
+                    <div class="account-row-tag">${t("stepCount").replace("{count}", a.steps.length)}</div>
+                  </div>
+                  <button type="button" class="row-btn danger" data-delete-automation="${a.id}">${t("deleteAccount")}</button>
+                </div>`;
+              }).join("")}
+            </div>`}
+      </div>`;
+  }
+
+  function renderStepFields(step) {
+    return actionMeta(step.action).params.map(function (key) {
+      const field = PARAM_FIELDS[key];
+      const value = escapeHtml(step.params[key] || "");
+      if (field.type === "textarea") {
+        return `<label class="field"><span>${t(field.label)}</span><textarea rows="2" data-param="${key}" placeholder="${t(field.placeholder)}">${value}</textarea></label>`;
+      }
+      return `<label class="field"><span>${t(field.label)}</span><input type="${field.type}"${field.type === "number" ? ' min="1"' : ""} data-param="${key}" value="${value}" placeholder="${field.placeholder ? t(field.placeholder) : ""}" /></label>`;
+    }).join("");
+  }
+
+  function renderStepCard(step, index, total) {
+    return `
+      <div class="flow-connector"></div>
+      <div class="step-card" data-step="${step.id}">
+        <div class="step-head">
+          <span class="step-badge">${index + 1}</span>
+          <select class="step-action-select" data-step-action aria-label="${t("action")}">
+            ${AUTOMATION_ACTIONS.map(function (a) {
+              return `<option value="${a.id}"${a.id === step.action ? " selected" : ""}>${t(actionLabelKey(a.id))}</option>`;
+            }).join("")}
+          </select>
+          <div class="step-tools">
+            <button type="button" class="mini-btn" data-step-up title="${t("moveUp")}" aria-label="${t("moveUp")}"${index === 0 ? " disabled" : ""}>↑</button>
+            <button type="button" class="mini-btn" data-step-down title="${t("moveDown")}" aria-label="${t("moveDown")}"${index === total - 1 ? " disabled" : ""}>↓</button>
+            <button type="button" class="mini-btn danger" data-step-delete title="${t("deleteStep")}" aria-label="${t("deleteStep")}">✕</button>
+          </div>
+        </div>
+        <div class="step-params">${renderStepFields(step)}</div>
+      </div>`;
+  }
+
+  function renderAutomationEditor(auto) {
+    return `
+      <div class="dev-wrap">
+        <div class="dev-head">
+          <div>
+            <div class="manager-title">${escapeHtml(auto.name)}</div>
+            <div class="manager-sub">${t("stepCount").replace("{count}", auto.steps.length)} · ${t("autoSaved")}</div>
+          </div>
+          <button type="button" class="row-btn" id="automation-back-list">${t("back")}</button>
+        </div>
+        <div class="flow">
+          <div class="flow-node"><span class="flow-dot"></span>${t("start")}</div>
+          ${auto.steps.map(function (s, i) { return renderStepCard(s, i, auto.steps.length); }).join("")}
+          <div class="flow-connector"></div>
+          ${auto.steps.length === 0 ? `<div class="flow-empty">${t("noSteps")}</div>` : ""}
+          <button type="button" class="add-step-btn" id="add-step-btn">+ ${t("addStep")}</button>
+        </div>
+      </div>`;
+  }
+
+  function refreshDevPanel() {
+    const dev = document.getElementById("rubika-dev");
+    if (!dev) return;
+    dev.innerHTML = renderDevPanel();
+    if (state.devOpen) bindDevPanel();
+  }
+
+  function bindDevPanel() {
+    const dev = document.getElementById("rubika-dev");
+    if (!dev) return;
+
+    const closeBtn = dev.querySelector("#dev-close");
+    if (closeBtn) closeBtn.addEventListener("click", function () { setDevOpen(false); });
+
+    const enterBtn = dev.querySelector("#enter-automation");
+    if (enterBtn) enterBtn.addEventListener("click", function () {
+      state.automationOpen = true;
+      refreshDevPanel();
+    });
+
+    const backDev = dev.querySelector("#automation-back-dev");
+    if (backDev) backDev.addEventListener("click", function () {
+      state.automationOpen = false;
+      state.editingAutomationId = null;
+      refreshDevPanel();
+    });
+
+    const backList = dev.querySelector("#automation-back-list");
+    if (backList) backList.addEventListener("click", function () {
+      state.editingAutomationId = null;
+      refreshDevPanel();
+    });
+
+    const form = dev.querySelector("#new-automation-form");
+    if (form) form.addEventListener("submit", function (e) {
+      e.preventDefault();
+      const input = dev.querySelector("#new-automation-name");
+      createAutomation(input ? input.value : "");
+    });
+
+    dev.querySelectorAll("[data-open-automation]").forEach(function (row) {
+      row.addEventListener("click", function (e) {
+        if (e.target.closest("[data-delete-automation]")) return;
+        state.editingAutomationId = row.dataset.openAutomation;
+        refreshDevPanel();
+      });
+    });
+
+    dev.querySelectorAll("[data-delete-automation]").forEach(function (btn) {
+      btn.addEventListener("click", function (e) {
+        e.stopPropagation();
+        deleteAutomation(btn.dataset.deleteAutomation);
+      });
+    });
+
+    if (state.editingAutomationId) bindAutomationEditor(dev);
+  }
+
+  function bindAutomationEditor(dev) {
+    const auto = currentAutomation();
+    if (!auto) return;
+
+    const addBtn = dev.querySelector("#add-step-btn");
+    if (addBtn) addBtn.addEventListener("click", function () {
+      auto.steps.push({ id: makeId("s"), action: "sendMessage", params: defaultParams("sendMessage") });
+      saveAutomations();
+      refreshDevPanel();
+    });
+
+    dev.querySelectorAll(".step-card").forEach(function (card, index) {
+      const step = auto.steps[index];
+      if (!step) return;
+
+      const select = card.querySelector("[data-step-action]");
+      if (select) select.addEventListener("change", function () {
+        step.action = select.value;
+        step.params = defaultParams(step.action);
+        saveAutomations();
+        refreshDevPanel();
+      });
+
+      card.querySelectorAll("[data-param]").forEach(function (input) {
+        input.addEventListener("input", function () {
+          step.params[input.dataset.param] = input.value;
+          saveAutomations();
+        });
+      });
+
+      const up = card.querySelector("[data-step-up]");
+      if (up) up.addEventListener("click", function () { moveStep(auto, index, -1); });
+      const down = card.querySelector("[data-step-down]");
+      if (down) down.addEventListener("click", function () { moveStep(auto, index, 1); });
+      const del = card.querySelector("[data-step-delete]");
+      if (del) del.addEventListener("click", function () {
+        auto.steps.splice(index, 1);
+        saveAutomations();
+        refreshDevPanel();
+      });
+    });
   }
 
   function renderAll() {
@@ -472,11 +812,17 @@
 
   function setView(view) {
     state.view = view;
-    if (view !== "rubika") state.managerOpen = false;
+    if (view !== "rubika") {
+      state.managerOpen = false;
+      state.devOpen = false;
+      state.automationOpen = false;
+      state.editingAutomationId = null;
+    }
     renderSidebar();
     renderContent();
   }
 
   loadRubikaAccounts();
+  loadAutomations();
   renderAll();
 })();

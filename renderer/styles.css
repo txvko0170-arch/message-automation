@@ -293,6 +293,15 @@ body {
   border-color: var(--accent);
 }
 
+.topbar-btn.icon-only {
+  padding: 7px 9px;
+}
+
+.topbar-btn.icon-only svg {
+  width: 18px;
+  height: 18px;
+}
+
 .channel-body {
   flex: 1;
   min-height: 0;
@@ -342,6 +351,338 @@ body {
 .web-fallback-url {
   direction: ltr;
   font-size: 12px;
+}
+
+/* ---------- Developer mode / automation mode ---------- */
+.dev-area {
+  display: none;
+  flex: 1;
+  min-width: 0;
+  overflow-y: auto;
+  background: var(--bg);
+  padding: 22px 24px;
+}
+
+.channel-body.dev-open .webview-wrap {
+  display: none;
+}
+
+.channel-body.dev-open .dev-area {
+  display: flex;
+  flex-direction: column;
+}
+
+.dev-wrap {
+  width: 100%;
+  max-width: 680px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.dev-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.dev-section {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  padding: 16px 18px;
+}
+
+.dev-section-icon {
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.dev-section-icon svg {
+  width: 22px;
+  height: 22px;
+}
+
+.dev-section-main {
+  flex: 1;
+  min-width: 0;
+}
+
+.dev-section-main .label {
+  font-weight: 600;
+  margin-bottom: 3px;
+}
+
+.dev-section-main .hint {
+  color: var(--muted);
+  font-size: 12.5px;
+}
+
+.auto-create {
+  display: flex;
+  gap: 8px;
+}
+
+.auto-create input {
+  flex: 1;
+  min-width: 0;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  color: var(--text);
+  padding: 9px 12px;
+  font: inherit;
+  font-size: 13px;
+  user-select: text;
+}
+
+.auto-create input:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+.auto-empty {
+  color: var(--muted);
+  font-size: 12.5px;
+  text-align: center;
+  padding: 24px 16px;
+  border: 1px dashed var(--border);
+  border-radius: 14px;
+}
+
+.auto-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.automation-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--panel);
+  cursor: pointer;
+}
+
+.automation-row:hover {
+  border-color: var(--accent);
+}
+
+.automation-icon {
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.automation-icon svg {
+  width: 17px;
+  height: 17px;
+}
+
+.flow {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+}
+
+.flow-node {
+  align-self: center;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 18px;
+  border-radius: 999px;
+  background: rgba(53, 196, 107, 0.14);
+  border: 1px solid rgba(53, 196, 107, 0.5);
+  color: #7ee2a3;
+  font-weight: 600;
+  font-size: 12.5px;
+}
+
+.flow-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #35c46b;
+}
+
+.flow-connector {
+  position: relative;
+  width: 2px;
+  height: 20px;
+  margin: 0 auto;
+  background: var(--border);
+}
+
+.flow-connector::after {
+  content: "";
+  position: absolute;
+  bottom: -1px;
+  left: 50%;
+  transform: translateX(-50%);
+  border-left: 4px solid transparent;
+  border-right: 4px solid transparent;
+  border-top: 6px solid var(--accent);
+}
+
+.step-card {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 12px 14px;
+}
+
+.step-card:hover {
+  border-color: var(--accent);
+}
+
+.step-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.step-badge {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: var(--accent);
+  color: #fff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+.step-action-select {
+  background: var(--bg);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  padding: 6px 9px;
+  font: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+  min-width: 0;
+}
+
+.step-tools {
+  margin-inline-start: auto;
+  display: flex;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.mini-btn {
+  width: 26px;
+  height: 26px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--muted);
+  border-radius: 8px;
+  font: inherit;
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.mini-btn:hover:not(:disabled) {
+  color: var(--text);
+  border-color: var(--accent);
+}
+
+.mini-btn.danger:hover:not(:disabled) {
+  color: #f2545b;
+  border-color: #f2545b;
+}
+
+.mini-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.step-params {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.field > span {
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.field input,
+.field textarea {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  color: var(--text);
+  padding: 8px 10px;
+  font: inherit;
+  font-size: 12.5px;
+  resize: vertical;
+  user-select: text;
+}
+
+.field input:focus,
+.field textarea:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+.flow-empty {
+  color: var(--muted);
+  font-size: 12px;
+  text-align: center;
+  padding: 6px 16px 10px;
+}
+
+.add-step-btn {
+  align-self: center;
+  border: 1px dashed var(--accent);
+  background: var(--accent-soft);
+  color: var(--text);
+  border-radius: 999px;
+  padding: 9px 22px;
+  font: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+}
+
+.add-step-btn:hover {
+  background: var(--accent);
+  color: #fff;
 }
 
 /* ---------- Rubika account manager ---------- */

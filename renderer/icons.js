@@ -24,6 +24,12 @@ window.OMNI_ICONS = {
       <path d="M24 11.5c-6.9 0-12.5 5.5-12.5 12.3 0 2.3.6 4.4 1.8 6.3l-1.9 6.2 6.5-1.8c1.8 1 3.9 1.6 6.1 1.6 6.9 0 12.5-5.5 12.5-12.3S30.9 11.5 24 11.5z" fill="#fff"/>
       <path d="M19.6 16.9c.4-.1.8 0 1 .4l1.4 2.9c.2.4.1.8-.2 1.1l-1 1c.7 1.9 2.2 3.4 4.1 4.2l1-1.1c.3-.3.7-.4 1.1-.2l3 1.4c.4.2.6.6.5 1-.3 1.5-1.6 2.5-3.1 2.5-5.6 0-10.2-4.6-10.2-10.1 0-1.5 1-2.8 2.4-3.1z" fill="#1f9d55"/>
     </svg>`,
+  dev: `
+    <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M8 8l-4 4 4 4"/>
+      <path d="M16 8l4 4-4 4"/>
+      <path d="M13.5 6l-3 12"/>
+    </svg>`,
   gear: `
     <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
       <circle cx="12" cy="12" r="3.2"/>
